@@ -12,6 +12,7 @@ using UnityEngine.SceneManagement;
 namespace Fomoxa.Unity.Rapier
 {
     [DisallowMultipleComponent]
+    [Icon("Packages/com.fomoxa.networking/Editor/Icons/FomoxaIcon.png")]
     public sealed class RapierPhysics : NetworkPhysics, IPhysicsMotion
     {
         [SerializeField] private Vector3 gravity = new Vector3(0f, -9.81f, 0f);
