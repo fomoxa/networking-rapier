@@ -23,6 +23,7 @@ namespace Fomoxa.Networking.Rapier.Tests
         private static readonly NetworkScene LobbyScene = new NetworkScene(2);
         private const uint BallPrefabId = 0x0000_0B01;
         private const uint SyncedBallPrefabId = 0x0000_0B02;
+        private const uint CratePrefabId = 0x0000_0B03;
         private const float Tick = 1f / 60f;
 
         [Test]
@@ -852,6 +853,64 @@ namespace Fomoxa.Networking.Rapier.Tests
                 {
                     world.Step(Tick);
                 }
+            }
+        }
+
+        [Test]
+        public void AKinematicChildOnAConsoleServerFollowsItsMovingParentThroughEachStep()
+        {
+            var files = new SceneFiles();
+            files.Add(Arena(ArenaSceneId));
+            var prefabs = new StandalonePrefabs();
+            prefabs.Register(CratePrefabId, 0xC4, () => new Crate(BodyKind.Kinematic));
+            var logged = new List<Exception>();
+            var log = new NetworkLog(logged.Add, message => { });
+            var settings = new NetworkSettings { PhysicsBackend = PhysicsBackend.Rapier };
+            TimeSpan now = TimeSpan.Zero;
+            using (var physics = new RapierScenes())
+            {
+                NetworkRuntime server = StandaloneRuntime.Create(TestObjects.Registry(), settings, new LoopbackFactory(), prefabs, new StandaloneBehaviours(), files, () => now, log, physics, new[] { ArenaSceneId });
+                server.ServerManager.StartConnection(7777);
+                var parent = new Crate(BodyKind.Kinematic) { Position = new Vector3(0f, 5f, 0f) };
+                var child = new Crate(BodyKind.Kinematic) { Position = new Vector3(2f, 5f, 0f) };
+                var loose = new Crate(BodyKind.Dynamic) { Position = new Vector3(-4f, 5f, 0f) };
+                server.ServerManager.Spawn(parent);
+                server.ServerManager.Spawn(child);
+                server.ServerManager.Spawn(loose);
+
+                Assert.IsTrue(server.ServerManager.SetParent(child, parent));
+                Assert.Throws<InvalidOperationException>(() => server.ServerManager.SetParent(loose, parent));
+                for (int frame = 1; frame <= 30; frame++)
+                {
+                    parent.Position = new Vector3(frame * 0.1f, 5f, 0f);
+                    now += TimeSpan.FromSeconds(Tick);
+                    server.BeginFrame(now, Tick);
+                    server.EndFrame();
+                }
+
+                Assert.IsEmpty(logged);
+                Assert.AreEqual(3f, parent.Position.X, 1e-3f);
+                Assert.AreEqual(5f, child.Position.X, 1e-3f);
+                Assert.AreEqual(5f, child.Body.Position.X, 1e-3f);
+                Assert.AreEqual(5f, child.Body.Position.Y, 1e-3f);
+                Assert.Less(loose.Position.Y, 5f);
+            }
+        }
+
+        private sealed class Crate : StandaloneEntity
+        {
+            private readonly BodyKind kind;
+
+            public Crate(BodyKind kind)
+                : base(CratePrefabId, Array.Empty<EntityBehaviour>())
+            {
+                this.kind = kind;
+            }
+
+            public override bool TryGetBody(out BodyDesc body)
+            {
+                body = new BodyDesc(kind, BodyShape.Sphere(0.5f), Vector3.Zero, Quaternion.Identity, 1f);
+                return true;
             }
         }
 

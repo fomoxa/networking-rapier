@@ -313,6 +313,10 @@ namespace Fomoxa.Unity.Rapier
                 if (entry.Value.HasBody)
                 {
                     contacts.Claim(entry.Key);
+                    if (entry.Key != null && entry.Key.transform.parent != null)
+                    {
+                        FollowParent(entry.Value);
+                    }
                 }
             }
 
@@ -456,6 +460,36 @@ namespace Fomoxa.Unity.Rapier
             }
         }
 
+        private static bool FollowsParent(BoundPart part) =>
+            (part.Body.IsValid && part.Body.IsKinematic) || (part.Body2D.IsValid && part.Body2D.IsKinematic);
+
+        private static void FollowParent(Bound found)
+        {
+            foreach (BoundPart part in found.Parts)
+            {
+                Transform source = part.Transform;
+                if (part.IsProxy || source == null)
+                {
+                    continue;
+                }
+
+                if (part.Body.IsValid && part.Body.IsKinematic)
+                {
+                    PhysicsBody body = part.Body;
+                    body.Position = source.position.ToNumerics();
+                    body.Rotation = source.rotation.ToNumerics();
+                }
+
+                if (part.Body2D.IsValid && part.Body2D.IsKinematic)
+                {
+                    PhysicsBody2D body = part.Body2D;
+                    Vector3 position = source.position;
+                    body.Position = new System.Numerics.Vector2(position.x, position.y);
+                    body.Rotation = source.eulerAngles.z * Mathf.Deg2Rad;
+                }
+            }
+        }
+
         internal void WriteBack(IPhysicsSimulation world)
         {
             foreach (KeyValuePair<NetworkObject, Bound> entry in bound)
@@ -465,10 +499,11 @@ namespace Fomoxa.Unity.Rapier
                     continue;
                 }
 
+                bool parented = entry.Key.transform.parent != null;
                 foreach (BoundPart part in entry.Value.Parts)
                 {
                     Transform target = part.Transform;
-                    if (part.IsProxy || target == null)
+                    if (part.IsProxy || target == null || (parented && FollowsParent(part)))
                     {
                         continue;
                     }
@@ -834,7 +869,7 @@ namespace Fomoxa.Unity.Rapier
                 networkObject.GetComponentsInChildren(true, treeBodies);
                 foreach (Rigidbody rigidbody in treeBodies)
                 {
-                    if (rigidbody.gameObject != root && ActiveInTree(rigidbody.transform, root.transform))
+                    if (rigidbody.gameObject != root && ActiveInTree(rigidbody.transform, root.transform) && rigidbody.GetComponentInParent<NetworkObject>(true) == networkObject)
                     {
                         AddPart(networkObject, found, instance, rigidbody.gameObject);
                     }
@@ -848,7 +883,7 @@ namespace Fomoxa.Unity.Rapier
                 networkObject.GetComponentsInChildren(true, treeBodies2D);
                 foreach (Rigidbody2D rigidbody in treeBodies2D)
                 {
-                    if (rigidbody.gameObject != root && rigidbody.simulated && ActiveInTree(rigidbody.transform, root.transform))
+                    if (rigidbody.gameObject != root && rigidbody.simulated && ActiveInTree(rigidbody.transform, root.transform) && rigidbody.GetComponentInParent<NetworkObject>(true) == networkObject)
                     {
                         AddPart2D(networkObject, found, instance, rigidbody.gameObject);
                     }

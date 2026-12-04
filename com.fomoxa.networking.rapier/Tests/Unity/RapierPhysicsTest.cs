@@ -27,6 +27,7 @@ namespace Fomoxa.Unity.Rapier.Tests
         private const uint ScaledBallPrefabId = 0xBA12;
         private const uint RagdollPrefabId = 0xBA13;
         private const uint ChainPrefabId = 0xBA14;
+        private const uint CratePrefabId = 0xBA15;
         private const uint ArenaSceneId = 0x77;
         private const uint RoomSceneId = 0x78;
         private const uint SideSceneId = 0x79;
@@ -272,6 +273,37 @@ namespace Fomoxa.Unity.Rapier.Tests
             Assert.AreNotEqual(0u, changedAt);
             Assert.AreEqual(changedAt, firstReceived);
             Assert.AreEqual(4f, onClient.transform.position.z, 1e-5f);
+        }
+
+        [Test]
+        public void AKinematicChildFollowsItsMovingParentBeforeEachStepAndADynamicChildIsRefused()
+        {
+            NetworkObject cratePrefab = Prefab("Crate", CratePrefabId, crate => { crate.AddComponent<BoxCollider>(); crate.AddComponent<Rigidbody>().isKinematic = true; });
+            NetworkObject ballPrefab = Prefab("Ball", BallPrefabId, ball => { ball.AddComponent<SphereCollider>().radius = 0.5f; ball.AddComponent<Rigidbody>(); });
+            NetworkManager server = Manager(cratePrefab, ballPrefab);
+            server.ServerManager.StartConnection(1);
+            NetworkObject parent = Spawn(server, cratePrefab, new Vector3(0f, 10f, 0f));
+            NetworkObject child = Spawn(server, cratePrefab, new Vector3(2f, 10f, 0f));
+            NetworkObject loose = Spawn(server, ballPrefab, new Vector3(-4f, 10f, 0f));
+            RunFrames(1);
+
+            Assert.IsTrue(server.ServerManager.SetParent(child, parent));
+            Assert.Throws<InvalidOperationException>(() => server.ServerManager.SetParent(loose, parent));
+            NetworkBody body = parent.Body;
+            for (int frame = 1; frame <= 30; frame++)
+            {
+                body.Position = new Vector3(frame * 0.1f, 10f, 0f);
+                RunFrames(1);
+            }
+
+            RunFrames(1);
+
+            Assert.AreEqual(3f, parent.transform.position.x, 1e-3f);
+            Assert.AreEqual(5f, child.transform.position.x, 1e-3f);
+            Assert.AreEqual(5f, child.Body.Position.x, 1e-3f);
+            Assert.AreEqual(10f, child.Body.Position.y, 1e-3f);
+            Assert.AreEqual(1, parent.Bodies.Count);
+            Assert.Less(loose.transform.position.y, 10f);
         }
 
         [Test]
