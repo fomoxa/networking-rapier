@@ -293,6 +293,46 @@ namespace Fomoxa.Networking.Rapier.Tests
         }
 
         [Test]
+        public void AQueryPoseMovesTheCollidersForQueriesOnlyUntilItIsClearedOrAStepRuns()
+        {
+            using (var world = new RapierWorld(Vector3.Zero))
+            {
+                var offset = new ColliderDesc(BodyShape.Box(new Vector3(0.5f)), new Vector3(0f, 0f, 1f), Quaternion.Identity, ColliderMaterial.Default, 0, false);
+                BodyHandle body = world.CreateBody(new BodyDesc(BodyKind.Kinematic, new[] { offset }, new Vector3(0f, 0f, 4f), Quaternion.Identity, 1f));
+                BodyHandle other = world.CreateBody(Cube(new Vector3(0f, 3f, 0f), 0, false));
+                AssertRay(world, QueryFilter.All, body, 4.5f);
+                world.Step(Tick);
+
+                world.SetQueryPose(body, new Vector3(0f, 0f, 10f), Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI));
+                AssertRay(world, QueryFilter.All, body, 8.5f);
+                Assert.AreEqual(new Vector3(0f, 0f, 4f), world.GetBody(body).Position);
+                var found = new BodyHandle[4];
+                Assert.AreEqual(0, world.Overlap(new Vector3(0f, 0f, 5f), 0.2f, found));
+                Assert.AreEqual(1, world.Overlap(new Vector3(0f, 0f, 9f), 0.2f, found));
+                Assert.IsTrue(world.Raycast(new Vector3(0f, 10f, 0f), -Vector3.UnitY, 100f, QueryFilter.All, out RayHit up));
+                Assert.AreEqual(other.Value, up.Body.Value);
+
+                world.ClearQueryPose(body);
+                AssertRay(world, QueryFilter.All, body, 4.5f);
+                world.ClearQueryPose(body);
+
+                world.SetQueryPose(body, new Vector3(0f, 0f, 10f), Quaternion.Identity);
+                world.Step(Tick);
+                AssertRay(world, QueryFilter.All, body, 4.5f);
+
+                world.SetBody(body, new BodyState { Position = new Vector3(0f, 0f, 6f), Rotation = Quaternion.Identity });
+                world.SetQueryPose(body, new Vector3(0f, 0f, 2f), Quaternion.Identity);
+                AssertRay(world, QueryFilter.All, body, 2.5f);
+                world.ClearQueryPose(body);
+                AssertRay(world, QueryFilter.All, body, 6.5f);
+
+                world.RemoveBody(other);
+                Assert.Throws<ArgumentException>(() => world.SetQueryPose(other, Vector3.Zero, Quaternion.Identity));
+                world.ClearQueryPose(other);
+            }
+        }
+
+        [Test]
         public void QueriesGiveTheSameAnswersBeforeAndAfterTheStepThatIndexesTheBodies()
         {
             using (var world = new RapierWorld(Vector3.Zero))

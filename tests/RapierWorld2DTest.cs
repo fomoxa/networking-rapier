@@ -252,6 +252,33 @@ namespace Fomoxa.Networking.Rapier.Tests
         }
 
         [Test]
+        public void AQueryPoseMovesTheCollidersForQueriesOnlyUntilItIsClearedOrAStepRuns()
+        {
+            using (var world = new RapierWorld2D(Vector2.Zero))
+            {
+                var offset = new ColliderDesc2D(BodyShape2D.Box(new Vector2(0.5f, 0.5f)), new Vector2(1f, 0f), 0f, ColliderMaterial.Default, 0, false);
+                BodyHandle body = world.CreateBody(new BodyDesc2D(BodyKind.Kinematic, new[] { offset }, new Vector2(4f, 0f), 0f, 1f));
+                AssertRay(world, QueryFilter.All, body, 4.5f);
+                world.Step(Tick);
+
+                world.SetQueryPose(body, new Vector2(10f, 0f), MathF.PI);
+                AssertRay(world, QueryFilter.All, body, 8.5f);
+                Assert.AreEqual(new Vector2(4f, 0f), world.GetBody(body).Position);
+
+                world.ClearQueryPose(body);
+                AssertRay(world, QueryFilter.All, body, 4.5f);
+
+                world.SetQueryPose(body, new Vector2(10f, 0f), 0f);
+                world.Step(Tick);
+                AssertRay(world, QueryFilter.All, body, 4.5f);
+
+                world.RemoveBody(body);
+                Assert.Throws<ArgumentException>(() => world.SetQueryPose(body, Vector2.Zero, 0f));
+                world.ClearQueryPose(body);
+            }
+        }
+
+        [Test]
         public void QueriesGiveTheSameAnswersBeforeAndAfterTheStepThatIndexesTheBodies()
         {
             using (var world = new RapierWorld2D(Vector2.Zero))

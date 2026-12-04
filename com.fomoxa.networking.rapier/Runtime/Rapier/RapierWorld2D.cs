@@ -247,6 +247,25 @@ namespace Fomoxa.Networking.Rapier
             }
         }
 
+        public void SetQueryPose(BodyHandle body, Vector2 position, float rotation)
+        {
+            var native = new RapierNative.BodyState2D
+            {
+                PositionX = position.X,
+                PositionY = position.Y,
+                Rotation = rotation,
+            };
+            if (!RapierNative.fr2_body_set_query_pose(world, Id(body), native))
+            {
+                throw Missing(body);
+            }
+        }
+
+        public void ClearQueryPose(BodyHandle body)
+        {
+            RapierNative.fr2_body_clear_query_pose(world, Id(body));
+        }
+
         public void SetRewindable(BodyHandle body, bool rewindable)
         {
             if (!RapierNative.fr2_body_set_rewindable(world, Id(body), rewindable))

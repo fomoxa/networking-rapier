@@ -214,6 +214,8 @@ pub struct World {
     written: BTreeSet<u32>,
     moved: Vec<u32>,
     dirty: BTreeSet<(u32, u32)>,
+    query_poses: BTreeMap<u32, Pose>,
+    query_colliders: BTreeSet<(u32, u32)>,
     joints: BTreeMap<u32, JointEntry>,
     next_joint: u32,
     anchor: Option<RigidBodyHandle>,
@@ -234,6 +236,8 @@ impl World {
             written: BTreeSet::new(),
             moved: Vec::new(),
             dirty: BTreeSet::new(),
+            query_poses: BTreeMap::new(),
+            query_colliders: BTreeSet::new(),
             joints: BTreeMap::new(),
             next_joint: 1,
             anchor: None,
@@ -244,6 +248,8 @@ impl World {
         self.physics.integration_parameters.dt = seconds;
         self.physics.step();
         self.dirty.clear();
+        self.query_poses.clear();
+        self.query_colliders.clear();
         for entry in self.bodies.values() {
             if let Some(body) = self.physics.bodies.get_mut(entry.handle) {
                 body.reset_forces(false);
@@ -672,6 +678,8 @@ impl World {
         self.physics = snapshot.world;
         self.anchor = snapshot.anchor.map(|(index, generation)| RigidBodyHandle::from_raw_parts(index, generation));
         self.dirty = snapshot.dirty.into_iter().collect();
+        self.query_poses.clear();
+        self.query_colliders.clear();
         self.restore_statics(&snapshot.statics);
         let entries = std::mem::take(&mut self.bodies);
         let kept: BTreeSet<u32> = entries.keys().copied().collect();
@@ -736,6 +744,7 @@ impl World {
     fn with_pipeline<T>(&self, filter: &FrQueryFilter, bodies_only: bool, run: impl FnOnce(&QueryPipeline) -> T) -> T {
         let predicate = |handle: ColliderHandle, collider: &Collider| {
             !self.dirty.contains(&handle.into_raw_parts())
+                && !self.query_colliders.contains(&handle.into_raw_parts())
                 && self.accepts(collider, filter)
                 && (!bodies_only || self.owner_of_collider(collider) != 0)
         };
@@ -749,11 +758,12 @@ impl World {
     }
 
     fn dirty_colliders<'a>(&'a self, filter: &'a FrQueryFilter, bodies_only: bool) -> impl Iterator<Item = (ColliderHandle, &'a Collider, Pose)> + 'a {
-        self.dirty.iter().filter_map(move |(index, generation)| {
+        let posed = self.query_colliders.iter().filter(move |key| !self.dirty.contains(key));
+        self.dirty.iter().chain(posed).filter_map(move |(index, generation)| {
             let handle = ColliderHandle::from_raw_parts(*index, *generation);
             let collider = self.physics.colliders.get(handle)?;
             if self.accepts(collider, filter) && (!bodies_only || self.owner_of_collider(collider) != 0) {
-                Some((handle, collider, self.pose_of(collider)))
+                Some((handle, collider, self.query_pose_of(collider)))
             } else {
                 None
             }
@@ -935,6 +945,36 @@ impl World {
         let other = if first == own { second } else { first };
         if let Some(collider) = self.physics.colliders.get(other) {
             found.insert(collider_ref(collider.user_data));
+        }
+    }
+
+    fn set_query_pose(&mut self, id: u32, state: &FrBodyState) -> bool {
+        let colliders: Vec<(u32, u32)> = match self.body(id) {
+            Some(body) => body.colliders().iter().map(|handle| handle.into_raw_parts()).collect(),
+            None => return false,
+        };
+        self.query_poses.insert(id, pose([state.position[0], state.position[1], state.position[2]], state.rotation));
+        self.query_colliders.extend(colliders);
+        true
+    }
+
+    fn clear_query_pose(&mut self, id: u32) -> bool {
+        self.query_poses.remove(&id);
+        let colliders: Vec<(u32, u32)> = match self.body(id) {
+            Some(body) => body.colliders().iter().map(|handle| handle.into_raw_parts()).collect(),
+            None => return false,
+        };
+        for collider in colliders {
+            self.query_colliders.remove(&collider);
+        }
+
+        true
+    }
+
+    fn query_pose_of(&self, collider: &Collider) -> Pose {
+        match (self.query_poses.get(&self.owner_of_collider(collider)), collider.position_wrt_parent()) {
+            (Some(body), Some(local)) => *body * *local,
+            _ => self.pose_of(collider),
         }
     }
 
@@ -1359,6 +1399,22 @@ pub unsafe extern "C" fn fr_body_set(world_ptr: *mut World, body: u32, state: *c
     match (world(world_ptr), state.as_ref()) {
         (Some(world), Some(state)) => world.set_state(body, state),
         _ => false,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fr_body_set_query_pose(world_ptr: *mut World, body: u32, state: *const FrBodyState) -> bool {
+    match (world(world_ptr), state.as_ref()) {
+        (Some(world), Some(state)) => world.set_query_pose(body, state),
+        _ => false,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fr_body_clear_query_pose(world_ptr: *mut World, body: u32) -> bool {
+    match world(world_ptr) {
+        Some(world) => world.clear_query_pose(body),
+        None => false,
     }
 }
 

@@ -529,6 +529,14 @@ namespace Fomoxa.Networking.Rapier
         internal static extern bool fr_body_set(IntPtr world, uint body, in BodyState state);
 
         [DllImport(Library)]
+        [return: MarshalAs(UnmanagedType.U1)]
+        internal static extern bool fr_body_set_query_pose(IntPtr world, uint body, in BodyState state);
+
+        [DllImport(Library)]
+        [return: MarshalAs(UnmanagedType.U1)]
+        internal static extern bool fr_body_clear_query_pose(IntPtr world, uint body);
+
+        [DllImport(Library)]
         internal static extern int fr_body_kind(IntPtr world, uint body);
 
         [DllImport(Library)]
@@ -724,6 +732,14 @@ namespace Fomoxa.Networking.Rapier
         [DllImport(Library)]
         [return: MarshalAs(UnmanagedType.U1)]
         internal static extern bool fr2_body_set(IntPtr world, uint body, in BodyState2D state);
+
+        [DllImport(Library)]
+        [return: MarshalAs(UnmanagedType.U1)]
+        internal static extern bool fr2_body_set_query_pose(IntPtr world, uint body, in BodyState2D state);
+
+        [DllImport(Library)]
+        [return: MarshalAs(UnmanagedType.U1)]
+        internal static extern bool fr2_body_clear_query_pose(IntPtr world, uint body);
 
         [DllImport(Library)]
         internal static extern int fr2_body_kind(IntPtr world, uint body);

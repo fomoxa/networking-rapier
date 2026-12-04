@@ -753,6 +753,55 @@ namespace Fomoxa.Unity.Rapier.Tests
         }
 
         [Test]
+        public void ARewindPutsALagCompensatedRapierBodyWhereTheClientDrewItForWorldQueriesOnly()
+        {
+            NetworkObject cratePrefab = Prefab("Crate", CratePrefabId, crate =>
+            {
+                crate.AddComponent<SphereCollider>().radius = 0.5f;
+                crate.AddComponent<Rigidbody>().useGravity = false;
+                crate.AddComponent<NetworkTransform>();
+                crate.GetComponent<NetworkObject>().LagCompensated = true;
+            });
+            NetworkManager server = Manager(cratePrefab);
+            NetworkManager client = Manager(cratePrefab);
+            ulong clientId = 0;
+            server.ServerManager.OnRemoteConnectionState += args => clientId = args.PeerId;
+            server.ServerManager.StartConnection(1);
+            client.ClientManager.StartConnection("unused.invalid", 1);
+            RunFrames(30);
+            NetworkObject crate = Spawn(server, cratePrefab, Vector3.zero);
+            NetworkBody body = crate.Body;
+            body.Velocity = new Vector3(120f, 0f, 0f);
+            RunFrames(5);
+            NetworkTransform onClient = ((NetworkObject)client.ClientManager.Spawned[crate.ObjectId]).GetComponent<NetworkTransform>();
+            for (int frame = 0; frame < 20; frame++)
+            {
+                RunFrames(1);
+                onClient.Advance(FrameSeconds);
+            }
+
+            RapierScenes scenes = server.GetComponent<RapierPhysics>().Scenes;
+            var loaded = new List<NetworkScene>(scenes.Scenes);
+            RapierWorld world = scenes.WorldOf(loaded[0]);
+            float drawn = onClient.transform.position.x;
+            float current = crate.Body.Position.x;
+            float rewound = float.NaN;
+            float bodyDuringRewind = float.NaN;
+            server.ServerManager.Rewind(clientId, client.TimeManager.ViewTick, () =>
+            {
+                Assert.IsTrue(world.Raycast(new Vector3(drawn - 2f, 0f, 0f), Vector3.right, 100f, out NetworkRayHit hit));
+                rewound = hit.Point.x + 0.5f;
+                bodyDuringRewind = crate.Body.Position.x;
+            });
+
+            Assert.Greater(current - drawn, 1f);
+            Assert.AreEqual(drawn, rewound, 0.01f);
+            Assert.AreEqual(current, bodyDuringRewind);
+            Assert.IsTrue(world.Raycast(new Vector3(drawn - 2f, 0f, 0f), Vector3.right, 100f, out NetworkRayHit after));
+            Assert.AreEqual(current, after.Point.x + 0.5f, 0.01f);
+        }
+
+        [Test]
         public void ACollisionOnABallReportsTheGroundOfTheSceneFile()
         {
             Static("Ground", new Vector3(0f, -0.5f, 0f), new Vector3(20f, 1f, 20f), false);
