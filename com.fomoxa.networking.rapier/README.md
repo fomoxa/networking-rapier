@@ -57,6 +57,7 @@ The Rapier worlds also support:
 | Unity's joint components, and joints created from code | [Joints](https://github.com/fomoxa/unity-docs/blob/main/rapier/joints.md) |
 | `MoveCharacter`, a character controller for kinematic bodies | [Character controller](https://github.com/fomoxa/unity-docs/blob/main/rapier/character-controller.md) |
 | `PlatformEffector2D`, `SurfaceEffector2D`, `AreaEffector2D`, `BuoyancyEffector2D`, `PointEffector2D` | [Effectors](https://github.com/fomoxa/unity-docs/blob/main/rapier/effectors.md) |
+| Query poses for lag compensation, which queries see and the simulation does not | [Lag compensation](https://github.com/fomoxa/unity-docs/blob/main/physics/lag-compensation.md) |
 
 ## Contact events
 
@@ -95,6 +96,7 @@ Rapier gives the same result for the same world and the same operations. Game co
 
 - `CharacterController`, `WheelCollider`, `ConfigurableJoint`, `WheelJoint2D`, `RelativeJoint2D`, `TargetJoint2D` and `FrictionJoint2D` are not supported, and 3D has no effectors because Unity has no 3D effector components.
 - Joints do not break.
+- A network object under another one keeps its own body; its colliders are not merged into the parent's body.
 - Android x86-64 has no library.
 - The Web library does not work with Enable C/C++ Native Multithreading.
 - Players on Linux, macOS and iOS have not been run with the hash check that the Windows, Web and Android players pass.
