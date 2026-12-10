@@ -752,6 +752,161 @@ namespace Fomoxa.Networking.Rapier.Tests
             }
         }
 
+        [Test]
+        public void ADisabledBodyStaysStillIsNotHitDropsForcesAndKeepsItsVelocity()
+        {
+            using (var world = new RapierWorld(Vector3.Zero))
+            {
+                BodyHandle ball = world.CreateBody(Ball(new Vector3(0f, 0f, 5f), 1f));
+                world.SetBody(ball, new BodyState { Position = new Vector3(0f, 0f, 5f), Rotation = Quaternion.Identity, Velocity = new Vector3(0f, 0f, 2f) });
+                Assert.IsTrue(world.IsEnabled(ball));
+
+                world.SetEnabled(ball, false);
+
+                Assert.IsFalse(world.IsEnabled(ball));
+                Assert.IsFalse(world.Raycast(Vector3.Zero, Vector3.UnitZ, 100f, QueryFilter.All, out _));
+
+                Run(world, 30);
+
+                Assert.AreEqual(5f, world.GetBody(ball).Position.Z, 1e-5f);
+                Assert.AreEqual(2f, world.GetBody(ball).Velocity.Z, 1e-5f);
+                Assert.IsFalse(world.Raycast(Vector3.Zero, Vector3.UnitZ, 100f, QueryFilter.All, out _));
+                Assert.AreEqual(0, world.Overlap(BodyShape.Sphere(1f), new Vector3(0f, 0f, 5f), Quaternion.Identity, QueryFilter.All, new BodyHandle[4]));
+                Assert.AreEqual(0, world.GetContactPoints(ball, default, new List<ContactPointInfo>()));
+
+                world.AddImpulse(ball, new Vector3(0f, 0f, 10f));
+                world.AddForce(ball, new Vector3(0f, 0f, 10f));
+                world.AddImpulseAtPoint(ball, new Vector3(0f, 10f, 0f), new Vector3(1f, 0f, 5f));
+                world.AddTorqueImpulse(ball, new Vector3(3f, 0f, 0f));
+                world.SetBody(ball, new BodyState { Position = new Vector3(0f, 0f, 7f), Rotation = Quaternion.Identity, Velocity = new Vector3(0f, 0f, 2f) });
+
+                Assert.IsFalse(world.IsEnabled(ball));
+                Assert.AreEqual(7f, world.GetBody(ball).Position.Z, 1e-5f);
+                Assert.AreEqual(2f, world.GetBody(ball).Velocity.Z, 1e-5f);
+                Assert.AreEqual(Vector3.Zero, world.GetBody(ball).AngularVelocity);
+
+                world.SetEnabled(ball, true);
+
+                AssertRay(world, QueryFilter.All, ball, 6.5f);
+
+                Run(world, 30);
+
+                Assert.IsTrue(world.IsEnabled(ball));
+                Assert.AreEqual(8f, world.GetBody(ball).Position.Z, 1e-3f);
+                AssertRay(world, QueryFilter.All, ball, 7.5f);
+            }
+        }
+
+        [Test]
+        public void TheSnapshotCarriesWhetherABodyIsEnabledExceptForABodyThatIsNotRewound()
+        {
+            using (var world = new RapierWorld(Vector3.Zero))
+            {
+                BodyHandle ball = world.CreateBody(Ball(Vector3.Zero, 1f));
+                BodyHandle pinned = world.CreateBody(Ball(new Vector3(5f, 0f, 0f), 1f));
+                world.SetRewindable(pinned, false);
+                world.SetBody(ball, new BodyState { Rotation = Quaternion.Identity, Velocity = new Vector3(1f, 0f, 0f) });
+                PhysicsSnapshot enabled = world.CreateSnapshot();
+                world.Save(enabled);
+                world.SetEnabled(ball, false);
+                PhysicsSnapshot disabled = world.CreateSnapshot();
+                world.Save(disabled);
+
+                world.SetEnabled(ball, true);
+                world.SetBody(ball, new BodyState { Position = new Vector3(3f, 0f, 0f), Rotation = Quaternion.Identity });
+                world.SetEnabled(pinned, false);
+                world.Load(disabled);
+
+                Assert.IsFalse(world.IsEnabled(ball));
+                Assert.AreEqual(0f, world.GetBody(ball).Position.X, 1e-5f);
+                Assert.AreEqual(1f, world.GetBody(ball).Velocity.X, 1e-5f);
+                Assert.IsFalse(world.IsEnabled(pinned));
+
+                world.Load(enabled);
+
+                Assert.IsTrue(world.IsEnabled(ball));
+                Assert.IsFalse(world.IsEnabled(pinned));
+                Run(world, 60);
+                Assert.AreEqual(1f, world.GetBody(ball).Position.X, 1e-3f);
+            }
+        }
+
+        [Test]
+        public void TwoBodiesThatIgnoreEachOtherPassThroughAcrossLoadAndRemovingOneForgetsThePair()
+        {
+            using (var world = new RapierWorld(Vector3.Zero))
+            {
+                BodyHandle near = world.CreateBody(Ball(Vector3.Zero, 1f));
+                BodyHandle far = world.CreateBody(Ball(new Vector3(0f, 0f, 3f), 1f));
+                BodyHandle sensor = world.CreateBody(Cube(new Vector3(0f, 3f, 0f), 0, true));
+                BodyHandle visitor = world.CreateBody(Ball(new Vector3(0f, 3f, 0f), 1f));
+                world.SetBody(near, new BodyState { Rotation = Quaternion.Identity, Velocity = new Vector3(0f, 0f, 5f) });
+                world.SetBody(far, new BodyState { Position = new Vector3(0f, 0f, 3f), Rotation = Quaternion.Identity, Velocity = new Vector3(0f, 0f, -5f) });
+                PhysicsSnapshot start = world.CreateSnapshot();
+                world.Save(start);
+
+                world.SetCollisionIgnored(near, far, true);
+                world.SetCollisionIgnored(sensor, visitor, true);
+                world.Load(start);
+                Run(world, 60);
+
+                Assert.AreEqual(5f, world.GetBody(near).Position.Z, 1e-2f);
+                Assert.AreEqual(-2f, world.GetBody(far).Position.Z, 1e-2f);
+                CollectionAssert.IsEmpty(Touching(world, RapierCollider.OfBody(sensor, 0)));
+
+                world.SetCollisionIgnored(sensor, visitor, false);
+                Run(world, 2);
+
+                CollectionAssert.AreEqual(new[] { RapierCollider.OfBody(visitor, 0) }, Touching(world, RapierCollider.OfBody(sensor, 0)));
+
+                world.RemoveBody(near);
+
+                Assert.Throws<ArgumentException>(() => world.SetCollisionIgnored(far, near, true));
+                Assert.Throws<ArgumentException>(() => world.SetCollisionIgnored(far, far, true));
+            }
+        }
+
+        [Test]
+        public void BoundsCoverEveryColliderAtThePoseSetAndADisabledBodyIsAPoint()
+        {
+            using (var world = new RapierWorld(Vector3.Zero))
+            {
+                ColliderDesc[] colliders =
+                {
+                    new ColliderDesc(BodyShape.Sphere(0.5f), Vector3.Zero, Quaternion.Identity, ColliderMaterial.Default, 0, false),
+                    new ColliderDesc(BodyShape.Box(new Vector3(1f, 0.5f, 0.5f)), new Vector3(3f, 0f, 0f), Quaternion.Identity, ColliderMaterial.Default, 0, true),
+                };
+                BodyHandle body = world.CreateBody(new BodyDesc(BodyKind.Dynamic, colliders, Vector3.Zero, Quaternion.Identity, 1f));
+                world.Step(Tick);
+
+                AssertBounds(world.GetBounds(body), new Vector3(-0.5f), new Vector3(4f, 0.5f, 0.5f));
+
+                world.SetBody(body, new BodyState { Position = new Vector3(10f, 0f, 0f), Rotation = Quaternion.Identity });
+
+                AssertBounds(world.GetBounds(body), new Vector3(9.5f, -0.5f, -0.5f), new Vector3(14f, 0.5f, 0.5f));
+
+                world.SetQueryPose(body, new Vector3(20f, 0f, 0f), Quaternion.Identity);
+
+                AssertBounds(world.GetBounds(body), new Vector3(9.5f, -0.5f, -0.5f), new Vector3(14f, 0.5f, 0.5f));
+
+                world.ClearQueryPose(body);
+                world.SetEnabled(body, false);
+
+                AssertBounds(world.GetBounds(body), new Vector3(10f, 0f, 0f), new Vector3(10f, 0f, 0f));
+                Assert.Throws<ArgumentException>(() => world.GetBounds(new BodyHandle(99)));
+            }
+        }
+
+        private static void AssertBounds(BoundingBox bounds, Vector3 min, Vector3 max)
+        {
+            Assert.AreEqual(min.X, bounds.Min.X, 1e-4f);
+            Assert.AreEqual(min.Y, bounds.Min.Y, 1e-4f);
+            Assert.AreEqual(min.Z, bounds.Min.Z, 1e-4f);
+            Assert.AreEqual(max.X, bounds.Max.X, 1e-4f);
+            Assert.AreEqual(max.Y, bounds.Max.Y, 1e-4f);
+            Assert.AreEqual(max.Z, bounds.Max.Z, 1e-4f);
+        }
+
         private static void AssertPoints(List<ContactPointInfo> points, Vector3 normal, float height)
         {
             CollectionAssert.IsNotEmpty(points);

@@ -552,6 +552,20 @@ namespace Fomoxa.Networking.Rapier
 
         [DllImport(Library)]
         [return: MarshalAs(UnmanagedType.U1)]
+        internal static extern bool fr_body_set_enabled(IntPtr world, uint body, [MarshalAs(UnmanagedType.U1)] bool enabled);
+
+        [DllImport(Library)]
+        internal static extern int fr_body_is_enabled(IntPtr world, uint body);
+
+        [DllImport(Library)]
+        internal static extern int fr_body_set_collision_ignored(IntPtr world, uint first, uint second, [MarshalAs(UnmanagedType.U1)] bool ignored);
+
+        [DllImport(Library)]
+        [return: MarshalAs(UnmanagedType.U1)]
+        internal static extern bool fr_body_bounds(IntPtr world, uint body, float[] bounds);
+
+        [DllImport(Library)]
+        [return: MarshalAs(UnmanagedType.U1)]
         internal static extern bool fr_body_add_force(IntPtr world, uint body, float x, float y, float z);
 
         [DllImport(Library)]

@@ -395,6 +395,82 @@ namespace Fomoxa.Unity.Rapier.Tests
         }
 
         [Test]
+        public void A3DObjectMovedToAnotherInstanceKeepsWhetherItsBodyIsEnabled()
+        {
+            NetworkObject ballPrefab = Prefab("Ball", BallPrefabId, ball => { ball.AddComponent<SphereCollider>().radius = 0.5f; ball.AddComponent<Rigidbody>().useGravity = false; });
+            NetworkManager server = Manager(ballPrefab);
+            var physics = server.GetComponent<RapierPhysics>();
+            var loader = new RoomLoader();
+            server.Scenes.Register(RoomSceneId, loader);
+            physics.SceneIdOf = scene => loader.Rooms.Contains(scene) ? RoomSceneId : 0;
+            physics.SceneFileOf = sceneId => sceneId == RoomSceneId ? loader.File : null;
+            server.ServerManager.StartConnection(1);
+            NetworkScene red = server.ServerManager.Scenes.Load(RoomSceneId, Array.Empty<ulong>(), ScenePhysics.Own);
+            NetworkScene blue = server.ServerManager.Scenes.Load(RoomSceneId, Array.Empty<ulong>(), ScenePhysics.Own);
+            RunFrames(1);
+            NetworkObject ball = SpawnIn(server, ballPrefab, loader.Rooms[0], new Vector3(0f, 4f, 0f));
+            RunFrames(1);
+            PhysicsBody body = ball.Body.Core;
+            body.Velocity = new System.Numerics.Vector3(1f, 0f, 0f);
+            body.Enabled = false;
+            BodyHandle before = body.Handle;
+
+            Assert.IsTrue(server.ServerManager.MoveToScene(ball, blue));
+
+            PhysicsBody moved = ball.Body.Core;
+            Assert.IsFalse(physics.Scenes.WorldOf(red).Contains(before));
+            Assert.IsTrue(physics.Scenes.WorldOf(blue).Contains(moved.Handle));
+            Assert.IsFalse(moved.Enabled);
+            Assert.AreEqual(1f, moved.Velocity.X, 1e-5f);
+
+            moved.Enabled = true;
+            RunFrames(60);
+
+            Assert.AreEqual(1f, ball.transform.position.x, 0.05f);
+        }
+
+        [Test]
+        public void AReusedPooledInstanceHasItsBodyEnabledAndNoIgnoredPairs()
+        {
+            NetworkObject ballPrefab = Prefab("Ball", BallPrefabId, ball => { ball.AddComponent<SphereCollider>().radius = 0.5f; ball.AddComponent<Rigidbody>().useGravity = false; });
+            var serialized = new SerializedObject(ballPrefab);
+            serialized.FindProperty("pooled").boolValue = true;
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+            NetworkManager server = Manager(ballPrefab);
+            var physics = server.GetComponent<RapierPhysics>();
+            server.ServerManager.StartConnection(1);
+            NetworkObject ball = server.Prefabs.Take(ballPrefab, Vector3.zero, Quaternion.identity);
+            NetworkObject other = server.Prefabs.Take(ballPrefab, new Vector3(3f, 0f, 0f), Quaternion.identity);
+            server.ServerManager.Spawn(ball);
+            server.ServerManager.Spawn(other);
+            RunFrames(1);
+            RapierWorld world = physics.Scenes.WorldOf(default);
+            PhysicsBody body = ball.Body.Core;
+            BodyHandle before = body.Handle;
+            world.SetCollisionIgnored(before, other.Body.Core.Handle, true);
+            body.Velocity = new System.Numerics.Vector3(4f, 0f, 0f);
+            body.Enabled = false;
+
+            server.ServerManager.Despawn(ball);
+
+            Assert.IsFalse(world.Contains(before));
+
+            NetworkObject reused = server.Prefabs.Take(ballPrefab, Vector3.zero, Quaternion.identity);
+            server.ServerManager.Spawn(reused);
+            RunFrames(1);
+
+            Assert.AreSame(ball, reused);
+            PhysicsBody again = reused.Body.Core;
+            Assert.IsTrue(again.Enabled);
+            Assert.AreEqual(System.Numerics.Vector3.Zero, again.Velocity);
+
+            again.Velocity = new System.Numerics.Vector3(4f, 0f, 0f);
+            RunFrames(60);
+
+            Assert.Greater(other.transform.position.x, 3.5f);
+        }
+
+        [Test]
         public void AnObjectMovedToAnotherInstanceIsRebuiltInItsWorldWithItsMotionAndItsPrefabJointsButNotItsCodeJoints()
         {
             NetworkObject chainPrefab = Prefab("Chain", ChainPrefabId, chain =>
