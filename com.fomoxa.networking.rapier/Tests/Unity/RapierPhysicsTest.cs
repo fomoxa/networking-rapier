@@ -360,6 +360,41 @@ namespace Fomoxa.Unity.Rapier.Tests
         }
 
         [Test]
+        public void A2DObjectMovedToAnotherInstanceKeepsWhetherItsBodyIsEnabled()
+        {
+            NetworkObject ballPrefab = Prefab("Ball2D", BallPrefabId, ball => { ball.AddComponent<CircleCollider2D>().radius = 0.5f; ball.AddComponent<Rigidbody2D>().gravityScale = 0f; });
+            NetworkManager server = Manager(ballPrefab);
+            var physics = server.GetComponent<RapierPhysics>();
+            var loader = new RoomLoader();
+            server.Scenes.Register(RoomSceneId, loader);
+            physics.SceneIdOf = scene => loader.Rooms.Contains(scene) ? RoomSceneId : 0;
+            physics.SceneFileOf = sceneId => sceneId == RoomSceneId ? loader.File : null;
+            server.ServerManager.StartConnection(1);
+            NetworkScene red = server.ServerManager.Scenes.Load(RoomSceneId, Array.Empty<ulong>(), ScenePhysics.Own);
+            NetworkScene blue = server.ServerManager.Scenes.Load(RoomSceneId, Array.Empty<ulong>(), ScenePhysics.Own);
+            RunFrames(1);
+            NetworkObject ball = SpawnIn(server, ballPrefab, loader.Rooms[0], new Vector3(0f, 4f, 0f));
+            RunFrames(1);
+            PhysicsBody2D body = ball.Body2D.Core;
+            body.Velocity = new System.Numerics.Vector2(1f, 0f);
+            body.Enabled = false;
+            BodyHandle before = body.Handle;
+
+            Assert.IsTrue(server.ServerManager.MoveToScene(ball, blue));
+
+            PhysicsBody2D moved = ball.Body2D.Core;
+            Assert.IsFalse(physics.Scenes.WorldOf2D(red).Contains(before));
+            Assert.IsTrue(physics.Scenes.WorldOf2D(blue).Contains(moved.Handle));
+            Assert.IsFalse(moved.Enabled);
+            Assert.AreEqual(1f, moved.Velocity.X, 1e-5f);
+
+            moved.Enabled = true;
+            RunFrames(60);
+
+            Assert.AreEqual(1f, ball.transform.position.x, 0.05f);
+        }
+
+        [Test]
         public void AnObjectMovedToAnotherInstanceIsRebuiltInItsWorldWithItsMotionAndItsPrefabJointsButNotItsCodeJoints()
         {
             NetworkObject chainPrefab = Prefab("Chain", ChainPrefabId, chain =>

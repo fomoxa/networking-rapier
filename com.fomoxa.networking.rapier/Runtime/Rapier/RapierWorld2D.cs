@@ -14,6 +14,7 @@ namespace Fomoxa.Networking.Rapier
         private uint[] moved = new uint[64];
         private RapierNative.ColliderRef[] touched = new RapierNative.ColliderRef[16];
         private RapierNative.ContactPoint2D[] contactPoints = new RapierNative.ContactPoint2D[16];
+        private readonly float[] bounds = new float[4];
 
         public RapierWorld2D(Vector2 gravity)
         {
@@ -272,6 +273,48 @@ namespace Fomoxa.Networking.Rapier
             {
                 throw Missing(body);
             }
+        }
+
+        public void SetEnabled(BodyHandle body, bool enabled)
+        {
+            if (!RapierNative.fr2_body_set_enabled(world, Id(body), enabled))
+            {
+                throw Missing(body);
+            }
+        }
+
+        public bool IsEnabled(BodyHandle body)
+        {
+            int enabled = RapierNative.fr2_body_is_enabled(world, Id(body));
+            if (enabled < 0)
+            {
+                throw Missing(body);
+            }
+
+            return enabled != 0;
+        }
+
+        public void SetCollisionIgnored(BodyHandle a, BodyHandle b, bool ignored)
+        {
+            switch (RapierNative.fr2_body_set_collision_ignored(world, Id(a), Id(b), ignored))
+            {
+                case 0:
+                    return;
+                case -2:
+                    throw new ArgumentException("a body cannot ignore collisions with itself", nameof(b));
+                default:
+                    throw new ArgumentException($"body {a.Value} or body {b.Value} is not in this world", nameof(b));
+            }
+        }
+
+        public BoundingBox2D GetBounds(BodyHandle body)
+        {
+            if (!RapierNative.fr2_body_bounds(world, Id(body), bounds))
+            {
+                throw Missing(body);
+            }
+
+            return new BoundingBox2D(new Vector2(bounds[0], bounds[1]), new Vector2(bounds[2], bounds[3]));
         }
 
         public void AddForce(BodyHandle body, Vector2 force)

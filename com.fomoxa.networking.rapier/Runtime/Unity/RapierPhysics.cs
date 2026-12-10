@@ -241,7 +241,7 @@ namespace Fomoxa.Unity.Rapier
 
                 if (part.Body2D.IsValid)
                 {
-                    movedParts.Add(new MovedPart(part.Transform, part.Body2D.State, found.World2D.GetKind(part.Body2D.Handle)));
+                    movedParts.Add(new MovedPart(part.Transform, part.Body2D.State, found.World2D.GetKind(part.Body2D.Handle), part.Body2D.Enabled));
                 }
             }
 
@@ -265,6 +265,7 @@ namespace Fomoxa.Unity.Rapier
                         }
 
                         part.Body2D.State = state.State2D;
+                        part.Body2D.Enabled = state.Enabled;
                     }
                     else
                     {
@@ -1162,15 +1163,17 @@ namespace Fomoxa.Unity.Rapier
                 State = state;
                 State2D = default;
                 Kind = kind;
+                Enabled = true;
                 Is2D = false;
             }
 
-            public MovedPart(Transform transform, in BodyState2D state, BodyKind kind)
+            public MovedPart(Transform transform, in BodyState2D state, BodyKind kind, bool enabled)
             {
                 Transform = transform;
                 State = default;
                 State2D = state;
                 Kind = kind;
+                Enabled = enabled;
                 Is2D = true;
             }
 
@@ -1181,6 +1184,8 @@ namespace Fomoxa.Unity.Rapier
             public BodyState2D State2D { get; }
 
             public BodyKind Kind { get; }
+
+            public bool Enabled { get; }
 
             public bool Is2D { get; }
         }

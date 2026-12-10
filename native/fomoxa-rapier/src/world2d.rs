@@ -30,6 +30,10 @@ const SHAPE_CAPSULE: u32 = 2;
 const SHAPE_CONVEX_POLYGON: u32 = 3;
 const SHAPE_POLYLINE: u32 = 4;
 
+const IGNORE_DONE: i32 = 0;
+const IGNORE_UNKNOWN_BODY: i32 = -1;
+const IGNORE_SAME_BODY: i32 = -2;
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct FrCollider2D {
@@ -193,13 +197,38 @@ enum EffectorAction {
     Impulse(RigidBodyHandle, Vector, Vector),
 }
 
-struct EffectorHooks<'a> {
+struct StepHooks<'a> {
     index: &'a BTreeMap<(u32, u32), u32>,
     effectors: &'a BTreeMap<u32, EffectorEntry>,
     grouped: &'a BTreeSet<(u32, u32)>,
+    ignored: &'a BTreeSet<(u32, u32)>,
 }
 
-impl PhysicsHooks for EffectorHooks<'_> {
+impl StepHooks<'_> {
+    fn ignores(&self, context: &PairFilterContext) -> bool {
+        if self.ignored.is_empty() {
+            return false;
+        }
+
+        let id = |handle: Option<RigidBodyHandle>| handle.and_then(|handle| context.bodies.get(handle)).map_or(0, |body| body.user_data as u32);
+        let (first, second) = (id(context.rigid_body1), id(context.rigid_body2));
+        first != 0 && second != 0 && self.ignored.contains(&ordered_pair(first, second))
+    }
+}
+
+impl PhysicsHooks for StepHooks<'_> {
+    fn filter_contact_pair(&self, context: &PairFilterContext) -> Option<SolverFlags> {
+        if self.ignores(context) {
+            None
+        } else {
+            Some(SolverFlags::default())
+        }
+    }
+
+    fn filter_intersection_pair(&self, context: &PairFilterContext) -> bool {
+        !self.ignores(context)
+    }
+
     fn modify_solver_contacts(&self, context: &mut ContactModificationContext) {
         let (id, effector_first) = match (self.index.get(&context.collider1.into_raw_parts()), self.index.get(&context.collider2.into_raw_parts())) {
             (Some(id), _) => (*id, true),
@@ -252,6 +281,14 @@ impl PhysicsHooks for EffectorHooks<'_> {
             _ => {}
         }
     }
+}
+
+fn pair_hooks() -> ActiveHooks {
+    ActiveHooks::FILTER_CONTACT_PAIRS | ActiveHooks::FILTER_INTERSECTION_PAIR
+}
+
+fn ordered_pair(first: u32, second: u32) -> (u32, u32) {
+    (first.min(second), first.max(second))
 }
 
 fn one_way(rigid: &mut ModifiableManifold, allowed: bool) {
@@ -323,6 +360,7 @@ pub struct World2D {
     anchor: Option<RigidBodyHandle>,
     effectors: BTreeMap<u32, EffectorEntry>,
     next_effector: u32,
+    ignored: BTreeSet<(u32, u32)>,
 }
 
 impl World2D {
@@ -347,6 +385,7 @@ impl World2D {
             anchor: None,
             effectors: BTreeMap::new(),
             next_effector: 1,
+            ignored: BTreeSet::new(),
         }
     }
 
@@ -354,7 +393,7 @@ impl World2D {
         self.physics.integration_parameters.dt = seconds;
         let index = self.prepare_effectors();
         let grouped = self.grouped_platforms(&index);
-        let hooks = EffectorHooks { index: &index, effectors: &self.effectors, grouped: &grouped };
+        let hooks = StepHooks { index: &index, effectors: &self.effectors, grouped: &grouped, ignored: &self.ignored };
         self.physics.step_with_events(&hooks, &());
         self.dirty.clear();
         self.query_poses.clear();
@@ -892,6 +931,12 @@ impl World2D {
                 self.physics.remove_body(entry.handle);
                 self.joints.retain(|_, joint| joint.body1 != id && joint.body2 != id);
                 self.effectors.retain(|_, effector| effector.body != id);
+                let partners: Vec<u32> = self.ignored.iter().filter_map(|(first, second)| if *first == id { Some(*second) } else if *second == id { Some(*first) } else { None }).collect();
+                self.ignored.retain(|(first, second)| *first != id && *second != id);
+                for partner in partners {
+                    self.refresh_pair_hooks(partner);
+                }
+
                 true
             }
             None => false,
@@ -990,6 +1035,7 @@ impl World2D {
         for (index, generation) in &self.dirty {
             let handle = ColliderHandle::from_raw_parts(*index, *generation);
             let pose = match self.physics.colliders.get(handle) {
+                Some(collider) if !collider.is_enabled() || !self.parent_enabled(collider) => continue,
                 Some(collider) => match (collider.parent().and_then(|parent| self.physics.bodies.get(parent)), collider.position_wrt_parent()) {
                     (Some(body), Some(local)) => *body.position() * *local,
                     _ => *collider.position(),
@@ -1173,6 +1219,100 @@ impl World2D {
         self.body(id).map(|body| kind_of(body.body_type()))
     }
 
+    fn set_enabled(&mut self, id: u32, enabled: bool) -> bool {
+        match self.body_mut(id) {
+            Some(body) => {
+                let changed = body.is_enabled() != enabled;
+                body.set_enabled(enabled);
+                if changed {
+                    self.written.insert(id);
+                    self.mark_dirty(id);
+                }
+
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn is_enabled(&self, id: u32) -> Option<bool> {
+        self.body(id).map(|body| body.is_enabled())
+    }
+
+    fn enabled_body_mut(&mut self, id: u32) -> Option<Option<&mut RigidBody>> {
+        let body = self.body_mut(id)?;
+        Some(if body.is_enabled() { Some(body) } else { None })
+    }
+
+    fn set_collision_ignored(&mut self, first: u32, second: u32, ignored: bool) -> i32 {
+        if !self.bodies.contains_key(&first) || !self.bodies.contains_key(&second) {
+            return IGNORE_UNKNOWN_BODY;
+        }
+
+        if first == second {
+            return IGNORE_SAME_BODY;
+        }
+
+        if ignored {
+            self.ignored.insert(ordered_pair(first, second));
+        } else {
+            self.ignored.remove(&ordered_pair(first, second));
+        }
+
+        self.refresh_pair_hooks(first);
+        self.refresh_pair_hooks(second);
+        IGNORE_DONE
+    }
+
+    fn bounds(&self, id: u32) -> Option<[f32; 4]> {
+        let body = self.body(id)?;
+        let center = body.translation();
+        let point = [center.x, center.y, center.x, center.y];
+        if !body.is_enabled() {
+            return Some(point);
+        }
+
+        let mut found: Option<(Vector, Vector)> = None;
+        for handle in body.colliders() {
+            if let Some(collider) = self.physics.colliders.get(*handle) {
+                let aabb = collider.shape().compute_aabb(&self.pose_of(collider));
+                found = Some(match found {
+                    Some((mins, maxs)) => (mins.min(aabb.mins), maxs.max(aabb.maxs)),
+                    None => (aabb.mins, aabb.maxs),
+                });
+            }
+        }
+
+        Some(found.map_or(point, |(mins, maxs)| [mins.x, mins.y, maxs.x, maxs.y]))
+    }
+
+    fn refresh_pair_hooks(&mut self, id: u32) {
+        let wanted = self.ignored.iter().any(|(first, second)| *first == id || *second == id);
+        let colliders: Vec<ColliderHandle> = match self.body(id) {
+            Some(body) => body.colliders().to_vec(),
+            None => return,
+        };
+        for handle in colliders {
+            let present = match self.physics.colliders.get(handle) {
+                Some(collider) => collider.active_hooks().contains(pair_hooks()),
+                None => continue,
+            };
+            if present != wanted {
+                if let Some(collider) = self.physics.colliders.get_mut(handle) {
+                    let hooks = if wanted { collider.active_hooks() | pair_hooks() } else { collider.active_hooks() - pair_hooks() };
+                    collider.set_active_hooks(hooks);
+                    let groups = collider.collision_groups();
+                    collider.set_collision_groups(InteractionGroups::none());
+                    collider.set_collision_groups(groups);
+                }
+            }
+        }
+    }
+
+    fn parent_enabled(&self, collider: &Collider) -> bool {
+        collider.parent().and_then(|parent| self.physics.bodies.get(parent)).map_or(true, |body| body.is_enabled())
+    }
+
     fn collect_moved(&mut self) -> usize {
         let mut moved: BTreeSet<u32> = std::mem::take(&mut self.written);
         for (_, body) in self.physics.active_bodies() {
@@ -1229,10 +1369,10 @@ impl World2D {
 
         self.written.extend(self.bodies.keys().copied());
 
-        let current: BTreeMap<u32, (FrBodyState2D, u32)> = self
+        let current: BTreeMap<u32, (FrBodyState2D, u32, bool)> = self
             .bodies
             .keys()
-            .filter_map(|id| Some((*id, (self.state(*id)?, self.kind(*id)?))))
+            .filter_map(|id| Some((*id, (self.state(*id)?, self.kind(*id)?, self.is_enabled(*id)?))))
             .collect();
         let saved: BTreeMap<u32, RigidBodyHandle> = snapshot
             .handles
@@ -1254,7 +1394,7 @@ impl World2D {
         }
 
         for (id, entry) in entries {
-            let (state, kind) = current.get(&id).copied().unwrap_or_default();
+            let (state, kind, enabled) = current.get(&id).copied().unwrap_or((FrBodyState2D::default(), KIND_DYNAMIC, true));
             match saved.get(&id) {
                 Some(handle) => {
                     self.bodies.insert(id, BodyEntry { handle: *handle, recipe: entry.recipe, rewindable: entry.rewindable });
@@ -1262,6 +1402,7 @@ impl World2D {
                         if let Some(body) = self.body_mut(id) {
                             body.set_body_type(body_type(kind), true);
                             apply_state(body, &state);
+                            body.set_enabled(enabled);
                         }
 
                         self.mark_dirty(id);
@@ -1273,6 +1414,7 @@ impl World2D {
                         if let Some(body) = self.body_mut(id) {
                             body.set_body_type(body_type(kind), true);
                             apply_state(body, &state);
+                            body.set_enabled(enabled);
                         }
                     }
                 }
@@ -1281,6 +1423,11 @@ impl World2D {
 
         self.restore_joints(snapshot.joints);
         self.restore_effectors(snapshot.effectors);
+        let ids: Vec<u32> = self.bodies.keys().copied().collect();
+        for id in ids {
+            self.refresh_pair_hooks(id);
+        }
+
         true
     }
 
@@ -1301,7 +1448,8 @@ impl World2D {
     }
 
     fn accepts(&self, collider: &Collider, filter: &FrQueryFilter) -> bool {
-        (filter.include_triggers != 0 || !collider.is_sensor())
+        self.parent_enabled(collider)
+            && (filter.include_triggers != 0 || !collider.is_sensor())
             && collider.collision_groups().memberships.bits() & filter.layer_mask != 0
             && (filter.exclude_body == 0 || self.owner_of_collider(collider) != filter.exclude_body)
     }
@@ -1414,8 +1562,8 @@ impl World2D {
 
     fn touching(&self, body: u32, index: u32) -> Vec<FrColliderRef> {
         let handle = match self.collider_of(body, index) {
-            Some(handle) => handle,
-            None => return Vec::new(),
+            Some(handle) if self.is_enabled(body) != Some(false) => handle,
+            _ => return Vec::new(),
         };
         let narrow = &self.physics.narrow_phase;
         let mut found = BTreeSet::new();
@@ -1438,7 +1586,7 @@ impl World2D {
 
     fn body_contact_points(&self, body: u32, other: u32, filter: &FrQueryFilter) -> Vec<FrContactPoint2D> {
         let mut found = Vec::new();
-        if let Some(rigid_body) = self.body(body) {
+        if let Some(rigid_body) = self.body(body).filter(|rigid_body| rigid_body.is_enabled()) {
             for handle in rigid_body.colliders() {
                 self.contact_points(*handle, |_, collider| self.owner_of_collider(collider) == other && self.accepts(collider, filter), &mut found);
             }
@@ -1449,6 +1597,10 @@ impl World2D {
 
     fn collider_contact_points(&self, body: u32, index: u32, other_body: u32, other_index: u32) -> Vec<FrContactPoint2D> {
         let mut found = Vec::new();
+        if self.is_enabled(body) == Some(false) || self.is_enabled(other_body) == Some(false) {
+            return found;
+        }
+
         if let (Some(own), Some(other)) = (self.collider_of(body, index), self.collider_of(other_body, other_index)) {
             self.contact_points(own, |handle, _| handle == other, &mut found);
         }
@@ -1508,7 +1660,7 @@ impl World2D {
 
     fn insert_other(&self, own: ColliderHandle, first: ColliderHandle, second: ColliderHandle, found: &mut BTreeSet<FrColliderRef>) {
         let other = if first == own { second } else { first };
-        if let Some(collider) = self.physics.colliders.get(other) {
+        if let Some(collider) = self.physics.colliders.get(other).filter(|collider| self.parent_enabled(collider)) {
             found.insert(collider_ref(collider.user_data));
         }
     }
@@ -2002,9 +2154,36 @@ pub unsafe extern "C" fn fr2_body_set_rewindable(world_ptr: *mut World2D, body: 
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn fr2_body_set_enabled(world_ptr: *mut World2D, body: u32, enabled: bool) -> bool {
+    world(world_ptr).map_or(false, |world| world.set_enabled(body, enabled))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fr2_body_is_enabled(world_ptr: *mut World2D, body: u32) -> i32 {
+    world(world_ptr).and_then(|world| world.is_enabled(body)).map_or(-1, i32::from)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fr2_body_set_collision_ignored(world_ptr: *mut World2D, first: u32, second: u32, ignored: bool) -> i32 {
+    world(world_ptr).map_or(IGNORE_UNKNOWN_BODY, |world| world.set_collision_ignored(first, second, ignored))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fr2_body_bounds(world_ptr: *mut World2D, body: u32, bounds: *mut f32) -> bool {
+    match (world(world_ptr).and_then(|world| world.bounds(body)), bounds.is_null()) {
+        (Some(found), false) => {
+            slice::from_raw_parts_mut(bounds, 4).copy_from_slice(&found);
+            true
+        }
+        _ => false,
+    }
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn fr2_body_add_force(world_ptr: *mut World2D, body: u32, x: f32, y: f32) -> bool {
-    match world(world_ptr).and_then(|world| world.body_mut(body)) {
-        Some(body) => {
+    match world(world_ptr).and_then(|world| world.enabled_body_mut(body)) {
+        Some(None) => true,
+        Some(Some(body)) => {
             body.add_force(Vector::new(x, y), true);
             true
         }
@@ -2014,8 +2193,9 @@ pub unsafe extern "C" fn fr2_body_add_force(world_ptr: *mut World2D, body: u32, 
 
 #[no_mangle]
 pub unsafe extern "C" fn fr2_body_add_impulse(world_ptr: *mut World2D, body: u32, x: f32, y: f32) -> bool {
-    match world(world_ptr).and_then(|world| world.body_mut(body)) {
-        Some(body) => {
+    match world(world_ptr).and_then(|world| world.enabled_body_mut(body)) {
+        Some(None) => true,
+        Some(Some(body)) => {
             body.apply_impulse(Vector::new(x, y), true);
             true
         }
@@ -2025,8 +2205,9 @@ pub unsafe extern "C" fn fr2_body_add_impulse(world_ptr: *mut World2D, body: u32
 
 #[no_mangle]
 pub unsafe extern "C" fn fr2_body_add_torque(world_ptr: *mut World2D, body: u32, torque: f32) -> bool {
-    match world(world_ptr).and_then(|world| world.body_mut(body)) {
-        Some(body) => {
+    match world(world_ptr).and_then(|world| world.enabled_body_mut(body)) {
+        Some(None) => true,
+        Some(Some(body)) => {
             body.add_torque(torque, true);
             true
         }
@@ -2036,8 +2217,9 @@ pub unsafe extern "C" fn fr2_body_add_torque(world_ptr: *mut World2D, body: u32,
 
 #[no_mangle]
 pub unsafe extern "C" fn fr2_body_add_torque_impulse(world_ptr: *mut World2D, body: u32, torque_impulse: f32) -> bool {
-    match world(world_ptr).and_then(|world| world.body_mut(body)) {
-        Some(body) => {
+    match world(world_ptr).and_then(|world| world.enabled_body_mut(body)) {
+        Some(None) => true,
+        Some(Some(body)) => {
             body.apply_torque_impulse(torque_impulse, true);
             true
         }
@@ -2047,8 +2229,9 @@ pub unsafe extern "C" fn fr2_body_add_torque_impulse(world_ptr: *mut World2D, bo
 
 #[no_mangle]
 pub unsafe extern "C" fn fr2_body_add_force_at_point(world_ptr: *mut World2D, body: u32, fx: f32, fy: f32, px: f32, py: f32) -> bool {
-    match world(world_ptr).and_then(|world| world.body_mut(body)) {
-        Some(body) => {
+    match world(world_ptr).and_then(|world| world.enabled_body_mut(body)) {
+        Some(None) => true,
+        Some(Some(body)) => {
             body.add_force_at_point(Vector::new(fx, fy), Vector::new(px, py), true);
             true
         }
@@ -2058,8 +2241,9 @@ pub unsafe extern "C" fn fr2_body_add_force_at_point(world_ptr: *mut World2D, bo
 
 #[no_mangle]
 pub unsafe extern "C" fn fr2_body_add_impulse_at_point(world_ptr: *mut World2D, body: u32, ix: f32, iy: f32, px: f32, py: f32) -> bool {
-    match world(world_ptr).and_then(|world| world.body_mut(body)) {
-        Some(body) => {
+    match world(world_ptr).and_then(|world| world.enabled_body_mut(body)) {
+        Some(None) => true,
+        Some(Some(body)) => {
             body.apply_impulse_at_point(Vector::new(ix, iy), Vector::new(px, py), true);
             true
         }

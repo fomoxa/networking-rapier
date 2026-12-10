@@ -610,6 +610,160 @@ namespace Fomoxa.Networking.Rapier.Tests
             }
         }
 
+        [Test]
+        public void ADisabledBodyStaysStillIsNotHitDropsForcesAndKeepsItsVelocity()
+        {
+            using (var world = new RapierWorld2D(Vector2.Zero))
+            {
+                BodyHandle ball = world.CreateBody(Disc(BodyKind.Dynamic, 5f));
+                world.SetBody(ball, new BodyState2D { Position = new Vector2(5f, 0f), Velocity = new Vector2(2f, 0f) });
+                Assert.IsTrue(world.IsEnabled(ball));
+
+                world.SetEnabled(ball, false);
+
+                Assert.IsFalse(world.IsEnabled(ball));
+                Assert.IsFalse(world.Raycast(Vector2.Zero, Vector2.UnitX, 100f, out _));
+
+                Run(world, 30);
+
+                Assert.AreEqual(5f, world.GetBody(ball).Position.X, 1e-5f);
+                Assert.AreEqual(2f, world.GetBody(ball).Velocity.X, 1e-5f);
+                Assert.IsFalse(world.Raycast(Vector2.Zero, Vector2.UnitX, 100f, out _));
+                Assert.AreEqual(0, world.Overlap(BodyShape2D.Circle(1f), new Vector2(5f, 0f), 0f, QueryFilter.All, new BodyHandle[4]));
+                Assert.AreEqual(0, world.GetContactPoints(ball, default, new List<ContactPointInfo2D>()));
+
+                world.AddImpulse(ball, new Vector2(10f, 0f));
+                world.AddForce(ball, new Vector2(10f, 0f));
+                world.AddImpulseAtPoint(ball, new Vector2(0f, 10f), new Vector2(5f, 1f));
+                world.AddTorqueImpulse(ball, 3f);
+                world.SetBody(ball, new BodyState2D { Position = new Vector2(7f, 0f), Velocity = new Vector2(2f, 0f) });
+
+                Assert.IsFalse(world.IsEnabled(ball));
+                Assert.AreEqual(7f, world.GetBody(ball).Position.X, 1e-5f);
+                Assert.AreEqual(2f, world.GetBody(ball).Velocity.X, 1e-5f);
+                Assert.AreEqual(0f, world.GetBody(ball).AngularVelocity, 1e-5f);
+
+                world.SetEnabled(ball, true);
+
+                AssertRay(world, QueryFilter.All, ball, 6.5f);
+
+                Run(world, 30);
+
+                Assert.IsTrue(world.IsEnabled(ball));
+                Assert.AreEqual(8f, world.GetBody(ball).Position.X, 1e-3f);
+                AssertRay(world, QueryFilter.All, ball, 7.5f);
+            }
+        }
+
+        [Test]
+        public void TheSnapshotCarriesWhetherABodyIsEnabledExceptForABodyThatIsNotRewound()
+        {
+            using (var world = new RapierWorld2D(Vector2.Zero))
+            {
+                BodyHandle ball = world.CreateBody(Disc(BodyKind.Dynamic, 0f));
+                BodyHandle pinned = world.CreateBody(Disc(BodyKind.Dynamic, 5f));
+                world.SetRewindable(pinned, false);
+                world.SetBody(ball, new BodyState2D { Velocity = new Vector2(1f, 0f) });
+                PhysicsSnapshot enabled = world.CreateSnapshot();
+                world.Save(enabled);
+                world.SetEnabled(ball, false);
+                PhysicsSnapshot disabled = world.CreateSnapshot();
+                world.Save(disabled);
+
+                world.SetEnabled(ball, true);
+                world.SetBody(ball, new BodyState2D { Position = new Vector2(3f, 0f) });
+                world.SetEnabled(pinned, false);
+                world.Load(disabled);
+
+                Assert.IsFalse(world.IsEnabled(ball));
+                Assert.AreEqual(0f, world.GetBody(ball).Position.X, 1e-5f);
+                Assert.AreEqual(1f, world.GetBody(ball).Velocity.X, 1e-5f);
+                Assert.IsFalse(world.IsEnabled(pinned));
+
+                world.Load(enabled);
+
+                Assert.IsTrue(world.IsEnabled(ball));
+                Assert.IsFalse(world.IsEnabled(pinned));
+                Run(world, 60);
+                Assert.AreEqual(1f, world.GetBody(ball).Position.X, 1e-3f);
+            }
+        }
+
+        [Test]
+        public void TwoBodiesThatIgnoreEachOtherPassThroughAcrossLoadAndRemovingOneForgetsThePair()
+        {
+            using (var world = new RapierWorld2D(Vector2.Zero))
+            {
+                BodyHandle left = world.CreateBody(Disc(BodyKind.Dynamic, 0f));
+                BodyHandle right = world.CreateBody(Disc(BodyKind.Dynamic, 3f));
+                BodyHandle sensor = world.CreateBody(Square(new Vector2(0f, 3f), 0, true));
+                BodyHandle visitor = world.CreateBody(Disc(BodyKind.Dynamic, 0f));
+                world.SetBody(visitor, new BodyState2D { Position = new Vector2(0f, 3f) });
+                world.SetBody(left, new BodyState2D { Velocity = new Vector2(5f, 0f) });
+                world.SetBody(right, new BodyState2D { Position = new Vector2(3f, 0f), Velocity = new Vector2(-5f, 0f) });
+                PhysicsSnapshot start = world.CreateSnapshot();
+                world.Save(start);
+
+                world.SetCollisionIgnored(left, right, true);
+                world.SetCollisionIgnored(sensor, visitor, true);
+                world.Load(start);
+                Run(world, 60);
+
+                Assert.AreEqual(5f, world.GetBody(left).Position.X, 1e-2f);
+                Assert.AreEqual(-2f, world.GetBody(right).Position.X, 1e-2f);
+                CollectionAssert.IsEmpty(Touching(world, RapierCollider.OfBody(sensor, 0)));
+
+                world.SetCollisionIgnored(sensor, visitor, false);
+                Run(world, 2);
+
+                CollectionAssert.AreEqual(new[] { RapierCollider.OfBody(visitor, 0) }, Touching(world, RapierCollider.OfBody(sensor, 0)));
+
+                world.RemoveBody(left);
+
+                Assert.Throws<ArgumentException>(() => world.SetCollisionIgnored(right, left, true));
+                Assert.Throws<ArgumentException>(() => world.SetCollisionIgnored(right, right, true));
+            }
+        }
+
+        [Test]
+        public void BoundsCoverEveryColliderAtThePoseSetAndADisabledBodyIsAPoint()
+        {
+            using (var world = new RapierWorld2D(Vector2.Zero))
+            {
+                ColliderDesc2D[] colliders =
+                {
+                    new ColliderDesc2D(BodyShape2D.Circle(0.5f), Vector2.Zero, 0f, ColliderMaterial.Default, 0, false),
+                    new ColliderDesc2D(BodyShape2D.Box(new Vector2(1f, 0.5f)), new Vector2(3f, 0f), 0f, ColliderMaterial.Default, 0, true),
+                };
+                BodyHandle body = world.CreateBody(new BodyDesc2D(BodyKind.Dynamic, colliders, Vector2.Zero, 0f, 1f));
+                world.Step(Tick);
+
+                AssertBounds(world.GetBounds(body), -0.5f, -0.5f, 4f, 0.5f);
+
+                world.SetBody(body, new BodyState2D { Position = new Vector2(10f, 0f) });
+
+                AssertBounds(world.GetBounds(body), 9.5f, -0.5f, 14f, 0.5f);
+
+                world.SetQueryPose(body, new Vector2(20f, 0f), 0f);
+
+                AssertBounds(world.GetBounds(body), 9.5f, -0.5f, 14f, 0.5f);
+
+                world.ClearQueryPose(body);
+                world.SetEnabled(body, false);
+
+                AssertBounds(world.GetBounds(body), 10f, 0f, 10f, 0f);
+                Assert.Throws<ArgumentException>(() => world.GetBounds(new BodyHandle(99)));
+            }
+        }
+
+        private static void AssertBounds(BoundingBox2D bounds, float minX, float minY, float maxX, float maxY)
+        {
+            Assert.AreEqual(minX, bounds.Min.X, 1e-4f);
+            Assert.AreEqual(minY, bounds.Min.Y, 1e-4f);
+            Assert.AreEqual(maxX, bounds.Max.X, 1e-4f);
+            Assert.AreEqual(maxY, bounds.Max.Y, 1e-4f);
+        }
+
         private static void AssertPoints(List<ContactPointInfo2D> points, Vector2 normal, float height)
         {
             CollectionAssert.IsNotEmpty(points);
