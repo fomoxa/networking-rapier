@@ -19,6 +19,8 @@ namespace Fomoxa.Networking.Rapier
         private readonly Dictionary<(IPhysicsSimulation World, BodyHandle Body), INetworkEntity> owners = new Dictionary<(IPhysicsSimulation World, BodyHandle Body), INetworkEntity>();
         private readonly List<(IPhysicsSimulation World, BodyHandle Body)> forgotten = new List<(IPhysicsSimulation World, BodyHandle Body)>();
         private readonly Dictionary<IPhysicsSimulation, PhysicsHistory> histories = new Dictionary<IPhysicsSimulation, PhysicsHistory>();
+        private readonly Dictionary<IPhysicsSimulation, IContactTracker> trackers = new Dictionary<IPhysicsSimulation, IContactTracker>();
+        private readonly List<RapierCollider> touchedColliders = new List<RapierCollider>();
         private readonly Dictionary<uint, List<uint>> layers = new Dictionary<uint, List<uint>>();
         private readonly Dictionary<uint, List<uint>> layers2D = new Dictionary<uint, List<uint>>();
         private readonly Dictionary<int, StaticEntry> statics = new Dictionary<int, StaticEntry>();
@@ -310,6 +312,7 @@ namespace Fomoxa.Networking.Rapier
             if (worlds.Remove(key, out RapierWorld world))
             {
                 histories.Remove(world);
+                trackers.Remove(world);
                 ForgetOwners(world);
                 unowned.RemoveAll(entry => ReferenceEquals(entry.World, world));
                 world.Dispose();
@@ -318,6 +321,7 @@ namespace Fomoxa.Networking.Rapier
             if (worlds2D.Remove(key, out RapierWorld2D world2D))
             {
                 histories.Remove(world2D);
+                trackers.Remove(world2D);
                 ForgetOwners(world2D);
                 unowned2D.RemoveAll(entry => ReferenceEquals(entry.World, world2D));
                 world2D.Dispose();
@@ -594,7 +598,58 @@ namespace Fomoxa.Networking.Rapier
             }
         }
 
-        public IContactTracker TrackerOf(IPhysicsSimulation world) => null;
+        public IContactTracker TrackerOf(IPhysicsSimulation world) =>
+            world != null && trackers.TryGetValue(world, out IContactTracker tracker) ? tracker : null;
+
+        public void SetContactTracker(IPhysicsSimulation world, IContactTracker tracker)
+        {
+            if (!Owns(world))
+            {
+                throw new ArgumentException("the world is not a world of these scenes", nameof(world));
+            }
+
+            if (tracker == null)
+            {
+                trackers.Remove(world);
+                return;
+            }
+
+            trackers[world] = tracker;
+        }
+
+        public void CollectTouching(IPhysicsSimulation world, BodyHandle body, int collider, List<BodyHandle> into)
+        {
+            if (into == null)
+            {
+                throw new ArgumentNullException(nameof(into));
+            }
+
+            if (!Owns(world))
+            {
+                throw new ArgumentException("the world is not a world of these scenes", nameof(world));
+            }
+
+            touchedColliders.Clear();
+            RapierCollider own = RapierCollider.OfBody(body, collider);
+            if (world is RapierWorld world3D)
+            {
+                world3D.Touching(own, touchedColliders);
+            }
+            else
+            {
+                ((RapierWorld2D)world).Touching(own, touchedColliders);
+            }
+
+            foreach (RapierCollider other in touchedColliders)
+            {
+                into.Add(other.Body);
+            }
+
+            touchedColliders.Clear();
+        }
+
+        private bool Owns(IPhysicsSimulation world) =>
+            world is RapierWorld world3D ? worlds.ContainsValue(world3D) : world is RapierWorld2D world2D && worlds2D.ContainsValue(world2D);
 
         public void Dispose()
         {
@@ -615,6 +670,7 @@ namespace Fomoxa.Networking.Rapier
             bodies.Clear();
             owners.Clear();
             histories.Clear();
+            trackers.Clear();
             statics.Clear();
             objectEffectors.Clear();
             files.Clear();

@@ -818,6 +818,95 @@ namespace Fomoxa.Networking.Rapier.Tests
             return file;
         }
 
+        [Test]
+        public void TouchingCollidersNameTheirBodiesAndStaticCollidersTheDefaultHandle()
+        {
+            using (var scenes = new RapierScenes())
+            {
+                scenes.LoadScene(ArenaScene, Arena(ArenaSceneId));
+                StandaloneEntity resting = Entity();
+                StandaloneEntity sensor = Entity();
+                PhysicsBody ball = scenes.AddBody(resting, ArenaScene, Ball(new Vector3(0f, 0.5f, 0f)));
+                PhysicsBody area = scenes.AddBody(sensor, ArenaScene, new BodyDesc(BodyKind.Kinematic, new[] { new ColliderDesc(BodyShape.Sphere(1f), Vector3.Zero, Quaternion.Identity, ColliderMaterial.Default, 0, true) }, new Vector3(0f, 1.6f, 0f), Quaternion.Identity, 1f));
+                Run(scenes, 3);
+                IPhysicsWorld world = ((IPhysicsScenes)scenes).WorldOf(ArenaScene);
+                var underBall = new List<BodyHandle>();
+                var inArea = new List<BodyHandle>();
+
+                scenes.CollectTouching(world, ball.Handle, 0, underBall);
+                scenes.CollectTouching(world, area.Handle, 0, inArea);
+
+                CollectionAssert.Contains(underBall, default(BodyHandle));
+                CollectionAssert.DoesNotContain(underBall, area.Handle);
+                CollectionAssert.AreEqual(new[] { ball.Handle }, inArea);
+                Assert.Throws<ArgumentNullException>(() => scenes.CollectTouching(world, ball.Handle, 0, null));
+                using (var other = new RapierScenes())
+                {
+                    Assert.Throws<ArgumentException>(() => scenes.CollectTouching(((IPhysicsScenes)other).WorldOf(ArenaScene), ball.Handle, 0, underBall));
+                }
+            }
+        }
+
+        [Test]
+        public void AContactTrackerIsKeptPerWorldUntilItIsClearedOrItsSceneUnloads()
+        {
+            using (var scenes = new RapierScenes())
+            {
+                IPhysicsWorld world = scenes.WorldOf(ArenaScene);
+                IPhysicsWorld2D world2D = scenes.WorldOf2D(ArenaScene);
+                var tracker = new ContactTracker<BodyHandle>();
+
+                scenes.SetContactTracker(world, tracker);
+                Assert.AreSame(tracker, scenes.TrackerOf(world));
+                Assert.IsNull(scenes.TrackerOf(world2D));
+                scenes.SetContactTracker(world, null);
+                Assert.IsNull(scenes.TrackerOf(world));
+                scenes.SetContactTracker(world2D, tracker);
+                scenes.UnloadScene(ArenaScene);
+                Assert.IsNull(scenes.TrackerOf(world2D));
+                Assert.Throws<ArgumentException>(() => scenes.SetContactTracker(world2D, tracker));
+            }
+        }
+
+        [Test]
+        public void AConsoleCollisionComponentReportsTheFloorAndItsContactPoints()
+        {
+            var files = new SceneFiles();
+            files.Add(Arena(ArenaSceneId));
+            var logged = new List<Exception>();
+            var settings = new NetworkSettings { PhysicsBackend = PhysicsBackend.Rapier };
+            TimeSpan now = TimeSpan.Zero;
+            using (var physics = new RapierScenes())
+            {
+                var manager = new NetworkManager(TestObjects.Registry(), settings, new LoopbackFactory(), files, () => now, new NetworkLog(logged.Add, message => { }), physics, new[] { ArenaSceneId });
+                manager.Prefabs.Register(BallPrefabId, 0xB1, () => new NetworkBehaviour[] { new NetworkCollision(), new NetworkTrigger() }, new PrefabOptions { Body = Ball(Vector3.Zero) });
+                manager.ServerManager.StartConnection(7777);
+                NetworkObject dropped = manager.Prefabs.Take(BallPrefabId, new Vector3(0f, 1f, 0f), Quaternion.Identity);
+                var collision = dropped.GetBehaviour<NetworkCollision>();
+                var entered = new List<NetworkContact>();
+                var triggered = new List<NetworkContact>();
+                collision.OnContactEnter += entered.Add;
+                dropped.GetBehaviour<NetworkTrigger>().OnContactEnter += triggered.Add;
+                manager.ServerManager.Spawn(dropped);
+
+                for (int frame = 0; frame < 90 && entered.Count == 0; frame++)
+                {
+                    now += TimeSpan.FromSeconds(Tick);
+                    manager.Runtime.BeginFrame(now, Tick);
+                    manager.Runtime.EndFrame();
+                }
+
+                Assert.AreEqual(1, entered.Count);
+                Assert.IsFalse(entered[0].Body.IsValid);
+                Assert.IsNull(entered[0].Object);
+                Assert.IsEmpty(triggered);
+                var points = new List<ContactPointInfo>();
+                Assert.Greater(collision.GetContactPoints(entered[0], points), 0);
+                Assert.AreEqual(1f, points[0].Normal.Y, 1e-3f);
+                Assert.IsEmpty(logged);
+            }
+        }
+
         private static SceneFile Arena(uint sceneId)
         {
             var file = new SceneFile { SceneId = sceneId };
