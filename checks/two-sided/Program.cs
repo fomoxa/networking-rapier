@@ -138,7 +138,7 @@ namespace Fomoxa.Networking.Rapier.TwoSidedServer
         }
     }
 
-    public sealed class BallEntity : StandaloneEntity
+    internal sealed class BallEntity : StandaloneEntity
     {
         private BallEntity(BallBehaviour behaviour)
             : base(TwoSidedScenario.BallPrefabId, new EntityBehaviour[] { behaviour })
@@ -160,7 +160,7 @@ namespace Fomoxa.Networking.Rapier.TwoSidedServer
         }
     }
 
-    public sealed class BallBehaviour : EntityBehaviour
+    internal sealed class BallBehaviour : EntityBehaviour
     {
         public TwoSidedMotion Motion { get; set; }
 

@@ -6,7 +6,7 @@ using Fomoxa.Networking.Standalone;
 
 namespace Fomoxa.Networking.Rapier.Bench
 {
-    public sealed class Ragdoll : StandaloneEntity
+    internal sealed class Ragdoll : StandaloneEntity
     {
         public const uint RagdollPrefabId = 0x0000_0D01;
         public const uint Fingerprint = 0x0000_D0D1;
