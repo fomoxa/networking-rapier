@@ -104,6 +104,10 @@ namespace Fomoxa.Networking.Rapier
             return world;
         }
 
+        IPhysicsWorld IPhysicsScenes.WorldOf(NetworkScene scene) => WorldOf(scene);
+
+        IPhysicsWorld2D IPhysicsScenes.WorldOf2D(NetworkScene scene) => WorldOf2D(scene);
+
         public bool TryGetFileStatics(NetworkScene scene, uint sceneId, out StaticGroup statics, out StaticGroup statics2D)
         {
             if (files.TryGetValue((scene.Id, sceneId), out FileEntry entry))
