@@ -1,6 +1,6 @@
 using System;
 using System.IO;
-using Fomoxa.Unity;
+using Fomoxa.Networking;
 using UnityEngine;
 
 namespace FomoxaChecks
