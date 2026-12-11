@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.Text.RegularExpressions;
 using BundleFixture;
@@ -995,6 +996,49 @@ namespace Fomoxa.Unity.Rapier.Tests
                 Assert.AreEqual(0f, point.Point.y, 0.02f);
                 Assert.AreEqual(0f, point.Depth, 0.02f);
             }
+        }
+
+        [Test]
+        public void SharedPhysicsMembersAndContactsUseTheRapierBodiesOfTheObjects()
+        {
+            NetworkObject ballPrefab = Prefab("Ball2D", BallPrefabId, ball =>
+            {
+                ball.AddComponent<CircleCollider2D>().radius = 0.5f;
+                ball.AddComponent<Rigidbody2D>();
+                ball.AddComponent<NetworkCollision2D>();
+            });
+            NetworkObject groundPrefab = Prefab("Ground2D", GroundPrefabId, ground => ground.AddComponent<BoxCollider2D>().size = new Vector2(20f, 1f));
+            NetworkManager server = Manager(ballPrefab, groundPrefab);
+            server.ServerManager.StartConnection(1);
+            NetworkObject ground = Spawn(server, groundPrefab, new Vector3(0f, -0.5f, 0f));
+            NetworkObject ball = Spawn(server, ballPrefab, new Vector3(0f, 4f, 0f));
+            var collision = Enable(ball.GetComponent<NetworkCollision2D>());
+            var contacts = new List<NetworkContact>();
+            var pointCounts = new List<int>();
+            var points = new List<ContactPointInfo2D>();
+            collision.OnContactEnter += contact =>
+            {
+                contacts.Add(contact);
+                pointCounts.Add(collision.GetContactPoints(contact, points));
+            };
+
+            RunFrames(180);
+
+            IPhysicsWorld2D world = ball.PhysicsWorld2D;
+            Assert.IsNotNull(world);
+            Assert.AreSame(world, ground.PhysicsWorld2D);
+            Assert.IsTrue(ground.PhysicsBody2D.IsValid);
+            Assert.IsTrue(server.TryGetObject(world, ball.PhysicsBody2D.Handle, out NetworkObject found));
+            Assert.AreSame(ball, found);
+            Assert.IsTrue(server.TryGetObject(world, ground.PhysicsBody2D.Handle, out found));
+            Assert.AreSame(ground, found);
+            Assert.IsFalse(server.TryGetObject(world, default, out found));
+            Assert.IsNotEmpty(contacts);
+            Assert.That(contacts.Select(contact => contact.Body), Is.All.EqualTo(ground.PhysicsBody2D.Handle));
+            Assert.That(contacts.Select(contact => contact.Object), Is.All.SameAs(ground));
+            Assert.That(pointCounts, Is.All.GreaterThan(0));
+            Assert.Greater(collision.GetContactPoints(contacts[0], points), 0);
+            Assert.AreEqual(1f, Math.Abs(points[0].Normal.Y), 1e-3f);
         }
 
         [Test]

@@ -120,6 +120,12 @@ namespace Fomoxa.Unity.Rapier
             }
         }
 
+        public override IPhysicsWorld WorldOf(Scene scene) => scenes != null && TryPlace(scene, out NetworkScene instance) ? scenes.WorldOf(instance) : null;
+
+        public override IPhysicsWorld2D WorldOf2D(Scene scene) => scenes != null && TryPlace(scene, out NetworkScene instance) ? scenes.WorldOf2D(instance) : null;
+
+        public override NetworkObject ObjectOf(IPhysicsSimulation world, BodyHandle body) => scenes?.EntityOf(world, body) as NetworkObject;
+
         public override PhysicsBody BodyOf(NetworkObject networkObject)
         {
             Bound found = Bind(networkObject);
