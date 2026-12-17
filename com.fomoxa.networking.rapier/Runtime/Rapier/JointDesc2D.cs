@@ -79,6 +79,9 @@ namespace Fomoxa.Networking.Rapier
         public JointDesc2D WithSoftness(JointSoftness softness) =>
             new JointDesc2D(Kind, AnchorA, FrameA, AnchorB, FrameB, Limit, Motor, Length, Stiffness, Damping, softness, ContactsEnabled);
 
+        internal JointDesc2D WithB(Vector2 anchorB, float frameB) =>
+            new JointDesc2D(Kind, AnchorA, FrameA, anchorB, frameB, Limit, Motor, Length, Stiffness, Damping, Softness, ContactsEnabled);
+
         public JointDesc2D WithContacts(bool enabled) =>
             new JointDesc2D(Kind, AnchorA, FrameA, AnchorB, FrameB, Limit, Motor, Length, Stiffness, Damping, Softness, enabled);
     }

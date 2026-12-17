@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using Fomoxa.Networking.Simulation;
 using Fomoxa.Networking.Standalone;
@@ -51,6 +52,9 @@ namespace Fomoxa.Networking.Rapier.Bench
         private Ragdoll(RapierScenes joints, Part torso)
             : base(RagdollPrefabId, Behaviours(torso))
         {
+            Described = new PrefabBodies(
+                body: new BodyDesc(BodyKind.Dynamic, BodyShape.Box(new Vector3(0.25f, 0.15f, 0.3f)), Vector3.Zero, Quaternion.Identity, 10f),
+                childBodies: Limbs.Select(limb => new BodyDesc(BodyKind.Dynamic, BodyShape.Box(new Vector3(limb.HalfSize, limb.HalfSize, limb.HalfSize)), limb.Position, Quaternion.Identity, 2f)));
             if (joints != null)
             {
                 torso.Started = () => CreateJoints(joints);
@@ -62,20 +66,6 @@ namespace Fomoxa.Networking.Rapier.Bench
         public static int BodyCount => Limbs.Length + 1;
 
         public static long Reads { get; set; }
-
-        public override bool TryGetBody(out BodyDesc body)
-        {
-            body = new BodyDesc(BodyKind.Dynamic, BodyShape.Box(new Vector3(0.25f, 0.15f, 0.3f)), Vector3.Zero, Quaternion.Identity, 10f);
-            return true;
-        }
-
-        public override void GetChildBodies(List<ChildBodyDesc> into)
-        {
-            foreach ((Vector3 position, float halfSize) in Limbs)
-            {
-                into.Add(new ChildBodyDesc(new BodyDesc(BodyKind.Dynamic, BodyShape.Box(new Vector3(halfSize, halfSize, halfSize)), Vector3.Zero, Quaternion.Identity, 2f), position, Quaternion.Identity));
-            }
-        }
 
         private static EntityBehaviour[] Behaviours(Part torso)
         {

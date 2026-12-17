@@ -24,6 +24,8 @@ namespace Fomoxa.Networking.Rapier.Tests
         private const uint BallPrefabId = 0x0000_0B01;
         private const uint SyncedBallPrefabId = 0x0000_0B02;
         private const uint CratePrefabId = 0x0000_0B03;
+        private const uint PendulumPrefabId = 0x0000_0B04;
+        private const uint Pendulum2DPrefabId = 0x0000_0B05;
         private const float Tick = 1f / 60f;
 
         [Test]
@@ -574,6 +576,85 @@ namespace Fomoxa.Networking.Rapier.Tests
         }
 
         [Test]
+        public void PrefabJointsAreBuiltWhenTheBodiesAttachAndAnAutoConfiguredJointRestsWhereTheBodyIsAgainAfterAMove()
+        {
+            var files = new SceneFiles();
+            files.Add(Arena(ArenaSceneId));
+            var prefabs = new StandalonePrefabs();
+            var log = new NetworkLog(exception => throw exception, message => { });
+            TimeSpan now = TimeSpan.Zero;
+            prefabs.Register(PendulumPrefabId, 0xB4, () => new Pendulum());
+            using (var physics = new RapierScenes())
+            {
+                physics.SetPrefabJoints(PendulumPrefabId, new[]
+                {
+                    new PrefabJoint(0, PrefabJoint.World, JointDesc.Rope(Vector3.Zero, Vector3.Zero, 0.05f)).WithAutoConfigure(true),
+                    new PrefabJoint(1, 0, JointDesc.Rope(Vector3.Zero, Vector3.Zero, 1f)),
+                });
+                NetworkRuntime server = StandaloneRuntime.Create(TestObjects.Registry(), new NetworkSettings { PhysicsBackend = PhysicsBackend.Rapier }, new LoopbackFactory(), prefabs, new StandaloneBehaviours(), files, () => now, log, physics);
+                void Frames(int count)
+                {
+                    for (int frame = 0; frame < count; frame++)
+                    {
+                        now += TimeSpan.FromSeconds(Tick);
+                        server.BeginFrame(now, Tick);
+                        server.EndFrame();
+                    }
+                }
+
+                server.ServerManager.StartConnection(7777);
+                NetworkScene red = server.ServerManager.Scenes.Load(ArenaSceneId, Array.Empty<ulong>(), ScenePhysics.Own);
+                NetworkScene blue = server.ServerManager.Scenes.Load(ArenaSceneId, Array.Empty<ulong>(), ScenePhysics.Own);
+                Frames(2);
+                var pendulum = new Pendulum { Scene = red, Position = new Vector3(10f, 5f, 0f), Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 1f) };
+                server.ServerManager.Spawn(pendulum);
+                Frames(60);
+
+                Assert.Less(Vector3.Distance(new Vector3(10f, 5f, 0f), pendulum.Bodies[0].Position), 0.25f);
+                Assert.Less(Vector3.Distance(pendulum.Bodies[0].Position, pendulum.Bodies[1].Position), 1.05f);
+                Assert.Less(pendulum.Bodies[1].Position.Y, 4.5f);
+
+                Assert.IsTrue(server.ServerManager.MoveToScene(pendulum, blue));
+                Frames(60);
+
+                Assert.Less(Vector3.Distance(new Vector3(10f, 5f, 0f), pendulum.Bodies[0].Position), 0.25f);
+                Assert.Less(Vector3.Distance(pendulum.Bodies[0].Position, pendulum.Bodies[1].Position), 1.05f);
+            }
+        }
+
+        [Test]
+        public void PrefabJoints2DUseTheTwoDimensionalBodiesAndAWorldAnchorInWorldSpaceAndABadIndexStopsTheSpawn()
+        {
+            var prefabs = new StandalonePrefabs();
+            var log = new NetworkLog(exception => throw exception, message => { });
+            TimeSpan now = TimeSpan.Zero;
+            prefabs.Register(Pendulum2DPrefabId, 0xB5, () => new Pendulum2D(Pendulum2DPrefabId));
+            using (var physics = new RapierScenes())
+            {
+                physics.SetPrefabJoints(Pendulum2DPrefabId, new[] { new PrefabJoint2D(1, PrefabJoint2D.World, JointDesc2D.Rope(Vector2.Zero, new Vector2(-5f, 8f), 0.05f)) });
+                NetworkRuntime server = StandaloneRuntime.Create(TestObjects.Registry(), new NetworkSettings { PhysicsBackend = PhysicsBackend.Rapier }, new LoopbackFactory(), prefabs, new StandaloneBehaviours(), new SceneFiles(), () => now, log, physics);
+                server.ServerManager.StartConnection(7777);
+                var pendulum = new Pendulum2D(Pendulum2DPrefabId) { Position = new Vector3(-4f, 8f, 0f), Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 2f) };
+                server.ServerManager.Spawn(pendulum);
+                for (int frame = 0; frame < 60; frame++)
+                {
+                    now += TimeSpan.FromSeconds(Tick);
+                    server.BeginFrame(now, Tick);
+                    server.EndFrame();
+                }
+
+                Assert.Less(Vector2.Distance(new Vector2(-5f, 8f), pendulum.Bodies2D[1].Position), 0.1f);
+                Assert.Less(pendulum.Bodies2D[0].Position.Y, 7f);
+
+                physics.SetPrefabJoints(Pendulum2DPrefabId, new[] { new PrefabJoint2D(2, 0, JointDesc2D.Rope(Vector2.Zero, Vector2.Zero, 1f)) });
+                ArgumentException wrong = Assert.Throws<ArgumentException>(() => server.ServerManager.Spawn(new Pendulum2D(Pendulum2DPrefabId)));
+                StringAssert.Contains("joint 0 of prefab 0x00000B05 names body 2", wrong.Message);
+                Assert.Throws<ArgumentOutOfRangeException>(() => new PrefabJoint2D(0, 0, default));
+                Assert.Throws<ArgumentNullException>(() => physics.SetPrefabJoints(Pendulum2DPrefabId, (IReadOnlyList<PrefabJoint2D>)null));
+            }
+        }
+
+        [Test]
         public void AConsoleBallIsNotReadWhileItSleepsAndIsReadAgainOnceItIsPushed()
         {
             var files = new SceneFiles();
@@ -879,7 +960,7 @@ namespace Fomoxa.Networking.Rapier.Tests
             using (var physics = new RapierScenes())
             {
                 var manager = new NetworkManager(TestObjects.Registry(), settings, new LoopbackFactory(), files, () => now, new NetworkLog(logged.Add, message => { }), physics, new[] { ArenaSceneId });
-                manager.Prefabs.Register(BallPrefabId, 0xB1, () => new NetworkBehaviour[] { new NetworkCollision(), new NetworkTrigger() }, new PrefabOptions { Body = Ball(Vector3.Zero) });
+                manager.Prefabs.Register(BallPrefabId, 0xB1, () => new NetworkBehaviour[] { new NetworkCollision(), new NetworkTrigger() }, new PrefabOptions { Bodies = new PrefabBodies(body: Ball(Vector3.Zero)) });
                 manager.ServerManager.StartConnection(7777);
                 NetworkObject dropped = manager.Prefabs.Take(BallPrefabId, new Vector3(0f, 1f, 0f), Quaternion.Identity);
                 var collision = dropped.GetBehaviour<NetworkCollision>();
@@ -988,18 +1069,29 @@ namespace Fomoxa.Networking.Rapier.Tests
 
         private sealed class Crate : StandaloneEntity
         {
-            private readonly BodyKind kind;
-
             public Crate(BodyKind kind)
                 : base(CratePrefabId, Array.Empty<EntityBehaviour>())
             {
-                this.kind = kind;
+                Described = new PrefabBodies(body: new BodyDesc(kind, BodyShape.Sphere(0.5f), Vector3.Zero, Quaternion.Identity, 1f));
             }
+        }
 
-            public override bool TryGetBody(out BodyDesc body)
+        private sealed class Pendulum : StandaloneEntity
+        {
+            public Pendulum()
+                : base(PendulumPrefabId, Array.Empty<EntityBehaviour>())
             {
-                body = new BodyDesc(kind, BodyShape.Sphere(0.5f), Vector3.Zero, Quaternion.Identity, 1f);
-                return true;
+                Described = new PrefabBodies(body: Ball(Vector3.Zero), childBodies: new[] { Ball(new Vector3(0f, -1f, 0f)) });
+            }
+        }
+
+        private sealed class Pendulum2D : StandaloneEntity
+        {
+            public Pendulum2D(uint prefabId)
+                : base(prefabId, Array.Empty<EntityBehaviour>())
+            {
+                var disc = new BodyDesc2D(BodyKind.Dynamic, BodyShape2D.Circle(0.25f), Vector2.Zero, 0f, 1f);
+                Described = new PrefabBodies(disc, childBodies2D: new[] { new BodyDesc2D(BodyKind.Dynamic, BodyShape2D.Circle(0.25f), new Vector2(0f, 1f), 0f, 1f) });
             }
         }
 
@@ -1008,12 +1100,7 @@ namespace Fomoxa.Networking.Rapier.Tests
             public BallEntity()
                 : base(BallPrefabId, Array.Empty<EntityBehaviour>())
             {
-            }
-
-            public override bool TryGetBody(out BodyDesc body)
-            {
-                body = Ball(Vector3.Zero);
-                return true;
+                Described = new PrefabBodies(body: Ball(Vector3.Zero));
             }
         }
 
@@ -1102,15 +1189,10 @@ namespace Fomoxa.Networking.Rapier.Tests
                 : base(SyncedBallPrefabId, new EntityBehaviour[] { pose })
             {
                 Pose = pose;
+                Described = new PrefabBodies(body: Ball(Vector3.Zero));
             }
 
             public PoseReceiver Pose { get; }
-
-            public override bool TryGetBody(out BodyDesc body)
-            {
-                body = Ball(Vector3.Zero);
-                return true;
-            }
         }
 
         private sealed class PoseReceiver : EntityBehaviour, ITransformReceiver

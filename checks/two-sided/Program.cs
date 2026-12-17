@@ -143,6 +143,7 @@ namespace Fomoxa.Networking.Rapier.TwoSidedServer
         private BallEntity(BallBehaviour behaviour)
             : base(TwoSidedScenario.BallPrefabId, new EntityBehaviour[] { behaviour })
         {
+            Described = new PrefabBodies(body: TwoSidedScenario.Ball(Vector3.Zero));
         }
 
         public static BallEntity Create(int index, Func<ulong> worldHash, TwoSidedRecord record)
@@ -151,12 +152,6 @@ namespace Fomoxa.Networking.Rapier.TwoSidedServer
             var entity = new BallEntity(behaviour);
             behaviour.Motion = new TwoSidedMotion(() => entity.Body, index, worldHash, record);
             return entity;
-        }
-
-        public override bool TryGetBody(out BodyDesc body)
-        {
-            body = TwoSidedScenario.Ball(Position);
-            return true;
         }
     }
 

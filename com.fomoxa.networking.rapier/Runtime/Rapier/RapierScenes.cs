@@ -33,6 +33,8 @@ namespace Fomoxa.Networking.Rapier
         private readonly List<(uint Scene, ulong SceneObjectId)> leavingObjects = new List<(uint Scene, ulong SceneObjectId)>();
         private readonly Dictionary<(uint Scene, uint SceneId), FileEntry> files = new Dictionary<(uint Scene, uint SceneId), FileEntry>();
         private readonly List<(uint Scene, uint SceneId)> leavingFiles = new List<(uint Scene, uint SceneId)>();
+        private readonly Dictionary<uint, PrefabJoint[]> prefabJoints = new Dictionary<uint, PrefabJoint[]>();
+        private readonly Dictionary<uint, PrefabJoint2D[]> prefabJoints2D = new Dictionary<uint, PrefabJoint2D[]>();
         private int nextStatic = 1;
 
         public RapierScenes()
@@ -479,6 +481,95 @@ namespace Fomoxa.Networking.Rapier
         public CharacterMove2D MoveCharacter(INetworkEntity owner, PhysicsBody2D body, Vector2 desired, float seconds, in CharacterSettings2D settings, in QueryFilter filter) =>
             ((RapierWorld2D)OwnerWorld(owner, body.Handle, true)).MoveCharacter(body.Handle, desired, seconds, settings, filter);
 
+        public void SetPrefabJoints(uint prefabId, IReadOnlyList<PrefabJoint> joints) => Remember(prefabJoints, prefabId, joints);
+
+        public void SetPrefabJoints(uint prefabId, IReadOnlyList<PrefabJoint2D> joints) => Remember(prefabJoints2D, prefabId, joints);
+
+        public void BodiesAttached(INetworkEntity entity, Vector3 position, Quaternion rotation)
+        {
+            if (entity == null || entity.SceneObjectId != 0 || !bodies.TryGetValue(entity, out List<Part> parts))
+            {
+                return;
+            }
+
+            if (prefabJoints.TryGetValue(entity.PrefabId, out PrefabJoint[] joints))
+            {
+                var owned = new List<PhysicsBody>();
+                foreach (Part part in parts)
+                {
+                    if (part.World is RapierWorld world)
+                    {
+                        owned.Add(new PhysicsBody(world, part.Handle));
+                    }
+                }
+
+                for (int index = 0; index < joints.Length; index++)
+                {
+                    CheckBodies(entity, index, owned.Count, joints[index].Body, joints[index].ConnectedBody);
+                }
+
+                for (int index = 0; index < joints.Length; index++)
+                {
+                    PrefabJoint joint = joints[index];
+                    PhysicsBody connected = joint.ConnectedBody == PrefabJoint.World ? default : owned[joint.ConnectedBody];
+                    CreateJoint(entity, owned[joint.Body], connected, joint.AutoConfigure ? AtRest(joint.Desc, owned[joint.Body], connected) : joint.Desc);
+                }
+            }
+
+            if (prefabJoints2D.TryGetValue(entity.PrefabId, out PrefabJoint2D[] joints2D))
+            {
+                var owned = new List<PhysicsBody2D>();
+                foreach (Part part in parts)
+                {
+                    if (part.World is RapierWorld2D world)
+                    {
+                        owned.Add(new PhysicsBody2D(world, part.Handle));
+                    }
+                }
+
+                for (int index = 0; index < joints2D.Length; index++)
+                {
+                    CheckBodies(entity, index, owned.Count, joints2D[index].Body, joints2D[index].ConnectedBody);
+                }
+
+                for (int index = 0; index < joints2D.Length; index++)
+                {
+                    PrefabJoint2D joint = joints2D[index];
+                    PhysicsBody2D connected = joint.ConnectedBody == PrefabJoint2D.World ? default : owned[joint.ConnectedBody];
+                    CreateJoint(entity, owned[joint.Body], connected, joint.AutoConfigure ? AtRest(joint.Desc, owned[joint.Body], connected) : joint.Desc);
+                }
+            }
+        }
+
+        private static JointDesc AtRest(in JointDesc desc, PhysicsBody body, PhysicsBody connected)
+        {
+            Vector3 anchor = body.Position + Vector3.Transform(desc.AnchorA, body.Rotation);
+            Quaternion frame = Quaternion.Normalize(body.Rotation * desc.FrameA);
+            if (!connected.IsValid)
+            {
+                return desc.WithB(anchor, frame);
+            }
+
+            Quaternion inverse = Quaternion.Inverse(connected.Rotation);
+            return desc.WithB(Vector3.Transform(anchor - connected.Position, inverse), Quaternion.Normalize(inverse * frame));
+        }
+
+        private static JointDesc2D AtRest(in JointDesc2D desc, PhysicsBody2D body, PhysicsBody2D connected)
+        {
+            Vector2 anchor = body.Position + Rotate(desc.AnchorA, body.Rotation);
+            float frame = body.Rotation + desc.FrameA;
+            return connected.IsValid
+                ? desc.WithB(Rotate(anchor - connected.Position, -connected.Rotation), frame - connected.Rotation)
+                : desc.WithB(anchor, frame);
+        }
+
+        private static Vector2 Rotate(Vector2 point, float angle)
+        {
+            float cos = MathF.Cos(angle);
+            float sin = MathF.Sin(angle);
+            return new Vector2((point.X * cos) - (point.Y * sin), (point.X * sin) + (point.Y * cos));
+        }
+
         public void RemoveBodies(INetworkEntity entity)
         {
             if (entity == null || !bodies.Remove(entity, out List<Part> parts))
@@ -677,6 +768,36 @@ namespace Fomoxa.Networking.Rapier
             unowned.Clear();
             unowned2D.Clear();
             released.Clear();
+        }
+
+        private static void Remember<T>(Dictionary<uint, T[]> into, uint prefabId, IReadOnlyList<T> joints)
+        {
+            if (joints == null)
+            {
+                throw new ArgumentNullException(nameof(joints));
+            }
+
+            if (joints.Count == 0)
+            {
+                into.Remove(prefabId);
+                return;
+            }
+
+            var copied = new T[joints.Count];
+            for (int index = 0; index < copied.Length; index++)
+            {
+                copied[index] = joints[index];
+            }
+
+            into[prefabId] = copied;
+        }
+
+        private static void CheckBodies(INetworkEntity entity, int joint, int count, int body, int connectedBody)
+        {
+            if (body >= count || connectedBody >= count)
+            {
+                throw new ArgumentException($"joint {joint} of prefab 0x{entity.PrefabId:X8} names body {Math.Max(body, connectedBody)}, but the object has {count} bodies of that dimension");
+            }
         }
 
         private IRapierBodies OwnerWorld(INetworkEntity owner, BodyHandle body, bool is2D)

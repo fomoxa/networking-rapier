@@ -90,6 +90,9 @@ namespace Fomoxa.Networking.Rapier
         public JointDesc WithSoftness(JointSoftness softness) =>
             new JointDesc(Kind, AnchorA, FrameA, AnchorB, FrameB, Limit, SwingLimitY, SwingLimitZ, Motor, Length, Stiffness, Damping, softness, ContactsEnabled);
 
+        internal JointDesc WithB(Vector3 anchorB, Quaternion frameB) =>
+            new JointDesc(Kind, AnchorA, FrameA, anchorB, frameB, Limit, SwingLimitY, SwingLimitZ, Motor, Length, Stiffness, Damping, Softness, ContactsEnabled);
+
         public JointDesc WithContacts(bool enabled) =>
             new JointDesc(Kind, AnchorA, FrameA, AnchorB, FrameB, Limit, SwingLimitY, SwingLimitZ, Motor, Length, Stiffness, Damping, Softness, enabled);
     }
