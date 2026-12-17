@@ -28,18 +28,18 @@ namespace Fomoxa.Networking.Rapier.Bench
             (new Vector3(0.15f, 0f, -1.05f), 0.1f),
         };
 
-        private static readonly (int Parent, JointKind Kind)[] Joints =
+        private static readonly (int Parent, bool Hinge)[] Joints =
         {
-            (-1, JointKind.Spherical),
-            (-1, JointKind.Spherical),
-            (-1, JointKind.Spherical),
-            (1, JointKind.Revolute),
-            (2, JointKind.Revolute),
-            (-1, JointKind.Spherical),
-            (5, JointKind.Spherical),
-            (5, JointKind.Spherical),
-            (6, JointKind.Revolute),
-            (7, JointKind.Revolute),
+            (-1, false),
+            (-1, false),
+            (-1, false),
+            (1, true),
+            (2, true),
+            (-1, false),
+            (5, false),
+            (5, false),
+            (6, true),
+            (7, true),
         };
 
         private static readonly Quaternion ElbowAxis = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 2f);
@@ -85,13 +85,15 @@ namespace Fomoxa.Networking.Rapier.Bench
         {
             for (int limb = 0; limb < Joints.Length; limb++)
             {
-                (int parent, JointKind kind) = Joints[limb];
+                (int parent, bool hinge) = Joints[limb];
                 Vector3 pivot = (PositionOf(parent) + PositionOf(limb)) / 2f;
-                Quaternion frame = kind == JointKind.Revolute && Limbs[limb].Position.Z > 0f ? ElbowAxis : Quaternion.Identity;
-                var desc = new JointDesc(kind, pivot - PositionOf(parent), frame, pivot - PositionOf(limb), frame);
-                desc = kind == JointKind.Revolute
-                    ? desc.WithLimit(new JointLimit(-1.2f, 1.2f))
-                    : desc.WithLimit(new JointLimit(-0.3f, 0.3f)).WithSwingLimits(new JointLimit(-0.6f, 0.6f), new JointLimit(-0.6f, 0.6f));
+                Quaternion frame = hinge && Limbs[limb].Position.Z > 0f ? ElbowAxis : Quaternion.Identity;
+                JointDesc desc = hinge
+                    ? JointDesc.Revolute(pivot - PositionOf(parent), frame, pivot - PositionOf(limb), frame).WithLimit(JointAxis.AngularX, -1.2f, 1.2f)
+                    : JointDesc.Spherical(pivot - PositionOf(parent), frame, pivot - PositionOf(limb), frame)
+                        .WithLimit(JointAxis.AngularX, -0.3f, 0.3f)
+                        .WithLimit(JointAxis.AngularY, -0.6f, 0.6f)
+                        .WithLimit(JointAxis.AngularZ, -0.6f, 0.6f);
                 joints.CreateJoint(this, Bodies[parent + 1], Bodies[limb + 1], desc);
             }
         }

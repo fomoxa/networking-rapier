@@ -1,47 +1,62 @@
+using System;
 using System.Numerics;
 
 namespace Fomoxa.Networking.Rapier
 {
     public readonly struct JointDesc
     {
-        public JointDesc(JointKind kind, Vector3 anchorA, Quaternion frameA, Vector3 anchorB, Quaternion frameB)
-            : this(kind, anchorA, frameA, anchorB, frameB, default, default, default, default, 0f, 0f, 0f, default, false)
+        internal const int AxisCount = 6;
+        internal const int LinearAxes = 0b000111;
+        internal const int AngularAxes = 0b111000;
+        internal const int AllAxes = LinearAxes | AngularAxes;
+
+        private readonly int locked;
+        private readonly int limited;
+        private readonly JointAxes<JointLimit> limits;
+        private readonly JointAxes<JointMotorDesc> motors;
+        private readonly bool breaks;
+        private readonly bool reportsOnly;
+        private readonly float breakForce;
+        private readonly float breakTorque;
+
+        public JointDesc(Vector3 anchorA, Quaternion frameA, Vector3 anchorB, Quaternion frameB)
+            : this(anchorA, frameA, anchorB, frameB, 0, 0, default, default, false, default, false, false, false, 0f, 0f)
         {
         }
 
         private JointDesc(
-            JointKind kind,
             Vector3 anchorA,
             Quaternion frameA,
             Vector3 anchorB,
             Quaternion frameB,
-            JointLimit limit,
-            JointLimit swingLimitY,
-            JointLimit swingLimitZ,
-            JointMotorDesc motor,
-            float length,
-            float stiffness,
-            float damping,
+            int locked,
+            int limited,
+            JointAxes<JointLimit> limits,
+            JointAxes<JointMotorDesc> motors,
+            bool coupledLinearAxes,
             JointSoftness softness,
-            bool contactsEnabled)
+            bool contactsEnabled,
+            bool breaks,
+            bool reportsOnly,
+            float breakForce,
+            float breakTorque)
         {
-            Kind = kind;
             AnchorA = anchorA;
             FrameA = frameA;
             AnchorB = anchorB;
             FrameB = frameB;
-            Limit = limit;
-            SwingLimitY = swingLimitY;
-            SwingLimitZ = swingLimitZ;
-            Motor = motor;
-            Length = length;
-            Stiffness = stiffness;
-            Damping = damping;
+            this.locked = locked;
+            this.limited = limited;
+            this.limits = limits;
+            this.motors = motors;
+            CoupledLinearAxes = coupledLinearAxes;
             Softness = softness;
             ContactsEnabled = contactsEnabled;
+            this.breaks = breaks;
+            this.reportsOnly = reportsOnly;
+            this.breakForce = breakForce;
+            this.breakTorque = breakTorque;
         }
-
-        public JointKind Kind { get; }
 
         public Vector3 AnchorA { get; }
 
@@ -51,49 +66,127 @@ namespace Fomoxa.Networking.Rapier
 
         public Quaternion FrameB { get; }
 
-        public JointLimit Limit { get; }
-
-        public JointLimit SwingLimitY { get; }
-
-        public JointLimit SwingLimitZ { get; }
-
-        public JointMotorDesc Motor { get; }
-
-        public float Length { get; }
-
-        public float Stiffness { get; }
-
-        public float Damping { get; }
+        public bool CoupledLinearAxes { get; }
 
         public JointSoftness Softness { get; }
 
         public bool ContactsEnabled { get; }
 
-        public static JointDesc Rope(Vector3 anchorA, Vector3 anchorB, float maxLength) =>
-            new JointDesc(JointKind.Rope, anchorA, Quaternion.Identity, anchorB, Quaternion.Identity).WithLength(maxLength);
+        public float BreakForce => breaks ? breakForce : float.PositiveInfinity;
 
-        public static JointDesc Spring(Vector3 anchorA, Vector3 anchorB, float restLength, float stiffness, float damping) =>
-            new JointDesc(JointKind.Spring, anchorA, Quaternion.Identity, anchorB, Quaternion.Identity, default, default, default, default, restLength, stiffness, damping, default, false);
+        public float BreakTorque => breaks ? breakTorque : float.PositiveInfinity;
 
-        public JointDesc WithLimit(JointLimit limit) =>
-            new JointDesc(Kind, AnchorA, FrameA, AnchorB, FrameB, limit, SwingLimitY, SwingLimitZ, Motor, Length, Stiffness, Damping, Softness, ContactsEnabled);
+        public bool BreakReportsOnly => breaks && reportsOnly;
 
-        public JointDesc WithSwingLimits(JointLimit y, JointLimit z) =>
-            new JointDesc(Kind, AnchorA, FrameA, AnchorB, FrameB, Limit, y, z, Motor, Length, Stiffness, Damping, Softness, ContactsEnabled);
+        internal int LockedMask => locked;
 
-        public JointDesc WithMotor(JointMotorDesc motor) =>
-            new JointDesc(Kind, AnchorA, FrameA, AnchorB, FrameB, Limit, SwingLimitY, SwingLimitZ, motor, Length, Stiffness, Damping, Softness, ContactsEnabled);
+        internal int LimitedMask => limited;
 
-        public JointDesc WithLength(float length) =>
-            new JointDesc(Kind, AnchorA, FrameA, AnchorB, FrameB, Limit, SwingLimitY, SwingLimitZ, Motor, length, Stiffness, Damping, Softness, ContactsEnabled);
+        public static JointDesc Fixed(Vector3 anchorA, Quaternion frameA, Vector3 anchorB, Quaternion frameB) =>
+            new JointDesc(anchorA, frameA, anchorB, frameB).Locking(AllAxes);
+
+        public static JointDesc Revolute(Vector3 anchorA, Quaternion frameA, Vector3 anchorB, Quaternion frameB) =>
+            new JointDesc(anchorA, frameA, anchorB, frameB).Locking(AllAxes & ~Bit(JointAxis.AngularX));
+
+        public static JointDesc Prismatic(Vector3 anchorA, Quaternion frameA, Vector3 anchorB, Quaternion frameB) =>
+            new JointDesc(anchorA, frameA, anchorB, frameB).Locking(AllAxes & ~Bit(JointAxis.LinearX));
+
+        public static JointDesc Spherical(Vector3 anchorA, Quaternion frameA, Vector3 anchorB, Quaternion frameB) =>
+            new JointDesc(anchorA, frameA, anchorB, frameB).Locking(LinearAxes);
+
+        public static JointDesc Rope(Vector3 anchorA, Vector3 anchorB, float maxLength)
+        {
+            if (!(maxLength > 0f))
+            {
+                throw new ArgumentOutOfRangeException(nameof(maxLength), maxLength, "a rope needs a positive length");
+            }
+
+            return new JointDesc(anchorA, Quaternion.Identity, anchorB, Quaternion.Identity)
+                .WithCoupledLinearAxes(true)
+                .WithLimit(JointAxis.LinearX, 0f, maxLength);
+        }
+
+        public static JointDesc Spring(Vector3 anchorA, Vector3 anchorB, float restLength, float stiffness, float damping)
+        {
+            if (!(restLength >= 0f))
+            {
+                throw new ArgumentOutOfRangeException(nameof(restLength), restLength, "a spring needs a rest length that is not negative");
+            }
+
+            return new JointDesc(anchorA, Quaternion.Identity, anchorB, Quaternion.Identity)
+                .WithCoupledLinearAxes(true)
+                .WithMotor(JointAxis.LinearX, new JointMotorDesc(restLength, 0f, stiffness, damping, float.MaxValue));
+        }
+
+        public JointMotion MotionOf(JointAxis axis)
+        {
+            int bit = Bit(axis);
+            return (locked & bit) != 0 ? JointMotion.Locked : (limited & bit) != 0 ? JointMotion.Limited : JointMotion.Free;
+        }
+
+        public JointLimit LimitOf(JointAxis axis)
+        {
+            Bit(axis);
+            return limits[(int)axis];
+        }
+
+        public JointMotorDesc MotorOf(JointAxis axis)
+        {
+            Bit(axis);
+            return motors[(int)axis];
+        }
+
+        public JointDesc WithAxis(JointAxis axis, JointMotion motion)
+        {
+            int bit = Bit(axis);
+            JointChecks.Motion(motion);
+            int newLocked = motion == JointMotion.Locked ? locked | bit : locked & ~bit;
+            int newLimited = motion == JointMotion.Limited ? limited | bit : limited & ~bit;
+            return new JointDesc(AnchorA, FrameA, AnchorB, FrameB, newLocked, newLimited, limits, motors, CoupledLinearAxes, Softness, ContactsEnabled, breaks, reportsOnly, breakForce, breakTorque);
+        }
+
+        public JointDesc WithLimit(JointAxis axis, float min, float max)
+        {
+            int bit = Bit(axis);
+            var limit = new JointLimit(min, max);
+            return new JointDesc(AnchorA, FrameA, AnchorB, FrameB, locked & ~bit, limited | bit, limits.With((int)axis, limit), motors, CoupledLinearAxes, Softness, ContactsEnabled, breaks, reportsOnly, breakForce, breakTorque);
+        }
+
+        public JointDesc WithMotor(JointAxis axis, JointMotorDesc motor)
+        {
+            Bit(axis);
+            return new JointDesc(AnchorA, FrameA, AnchorB, FrameB, locked, limited, limits, motors.With((int)axis, motor), CoupledLinearAxes, Softness, ContactsEnabled, breaks, reportsOnly, breakForce, breakTorque);
+        }
+
+        public JointDesc WithCoupledLinearAxes(bool coupled) =>
+            new JointDesc(AnchorA, FrameA, AnchorB, FrameB, locked, limited, limits, motors, coupled, Softness, ContactsEnabled, breaks, reportsOnly, breakForce, breakTorque);
 
         public JointDesc WithSoftness(JointSoftness softness) =>
-            new JointDesc(Kind, AnchorA, FrameA, AnchorB, FrameB, Limit, SwingLimitY, SwingLimitZ, Motor, Length, Stiffness, Damping, softness, ContactsEnabled);
-
-        internal JointDesc WithB(Vector3 anchorB, Quaternion frameB) =>
-            new JointDesc(Kind, AnchorA, FrameA, anchorB, frameB, Limit, SwingLimitY, SwingLimitZ, Motor, Length, Stiffness, Damping, Softness, ContactsEnabled);
+            new JointDesc(AnchorA, FrameA, AnchorB, FrameB, locked, limited, limits, motors, CoupledLinearAxes, softness, ContactsEnabled, breaks, reportsOnly, breakForce, breakTorque);
 
         public JointDesc WithContacts(bool enabled) =>
-            new JointDesc(Kind, AnchorA, FrameA, AnchorB, FrameB, Limit, SwingLimitY, SwingLimitZ, Motor, Length, Stiffness, Damping, Softness, enabled);
+            new JointDesc(AnchorA, FrameA, AnchorB, FrameB, locked, limited, limits, motors, CoupledLinearAxes, Softness, enabled, breaks, reportsOnly, breakForce, breakTorque);
+
+        public JointDesc WithBreak(float force, float torque)
+        {
+            JointChecks.Threshold(force, nameof(force));
+            JointChecks.Threshold(torque, nameof(torque));
+            return new JointDesc(AnchorA, FrameA, AnchorB, FrameB, locked, limited, limits, motors, CoupledLinearAxes, Softness, ContactsEnabled, true, false, force, torque);
+        }
+
+        public JointDesc WithBreakReport(float force, float torque)
+        {
+            JointChecks.Threshold(force, nameof(force));
+            JointChecks.Threshold(torque, nameof(torque));
+            return new JointDesc(AnchorA, FrameA, AnchorB, FrameB, locked, limited, limits, motors, CoupledLinearAxes, Softness, ContactsEnabled, true, true, force, torque);
+        }
+
+        internal JointDesc WithB(Vector3 anchorB, Quaternion frameB) =>
+            new JointDesc(AnchorA, FrameA, anchorB, frameB, locked, limited, limits, motors, CoupledLinearAxes, Softness, ContactsEnabled, breaks, reportsOnly, breakForce, breakTorque);
+
+        private JointDesc Locking(int mask) =>
+            new JointDesc(AnchorA, FrameA, AnchorB, FrameB, mask, limited & ~mask, limits, motors, CoupledLinearAxes, Softness, ContactsEnabled, breaks, reportsOnly, breakForce, breakTorque);
+
+        private static int Bit(JointAxis axis) => JointChecks.Bit((int)axis, AxisCount, nameof(axis));
     }
 }

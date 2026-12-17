@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using Fomoxa.Networking.Simulation;
 using NUnit.Framework;
@@ -16,11 +17,11 @@ namespace Fomoxa.Networking.Rapier.Tests
             using (var world = new RapierWorld2D(Gravity))
             {
                 BodyHandle free = world.CreateBody(Bar(new Vector2(1f, 5f)));
-                world.CreateJoint(free, default, new JointDesc2D(JointKind.Revolute, new Vector2(-1f, 0f), 0f, new Vector2(0f, 5f), 0f));
+                world.CreateJoint(free, default, JointDesc2D.Revolute(new Vector2(-1f, 0f), 0f, new Vector2(0f, 5f), 0f));
                 BodyHandle limited = world.CreateBody(Bar(new Vector2(11f, 5f)));
-                world.CreateJoint(limited, default, new JointDesc2D(JointKind.Revolute, new Vector2(-1f, 0f), 0f, new Vector2(10f, 5f), 0f).WithLimit(new JointLimit(-0.5f, 0.5f)));
+                world.CreateJoint(limited, default, JointDesc2D.Revolute(new Vector2(-1f, 0f), 0f, new Vector2(10f, 5f), 0f).WithLimit(JointAxis2D.Angular, -0.5f, 0.5f));
                 BodyHandle slider = world.CreateBody(Bar(new Vector2(20f, 5f)));
-                world.CreateJoint(slider, default, new JointDesc2D(JointKind.Prismatic, Vector2.Zero, -MathF.PI / 2f, new Vector2(20f, 5f), -MathF.PI / 2f).WithLimit(new JointLimit(-0.25f, 0.25f)));
+                world.CreateJoint(slider, default, JointDesc2D.Prismatic(Vector2.Zero, -MathF.PI / 2f, new Vector2(20f, 5f), -MathF.PI / 2f).WithLimit(JointAxis2D.LinearX, -0.25f, 0.25f));
 
                 Run(world, 120);
 
@@ -42,7 +43,7 @@ namespace Fomoxa.Networking.Rapier.Tests
                 BodyHandle hanging = world.CreateBody(Disc(new Vector2(0f, 5f)));
                 world.CreateJoint(hanging, default, JointDesc2D.Rope(Vector2.Zero, new Vector2(0f, 7f), 3f));
                 BodyHandle fixedLength = world.CreateBody(Disc(new Vector2(5f, 5f)));
-                world.CreateJoint(fixedLength, default, JointDesc2D.Rope(Vector2.Zero, new Vector2(5f, 3f), 2f).WithLimit(new JointLimit(2f, 2f)));
+                world.CreateJoint(fixedLength, default, JointDesc2D.Rope(Vector2.Zero, new Vector2(5f, 3f), 2f).WithLimit(JointAxis2D.LinearX, 2f, 2f));
                 BodyHandle sprung = world.CreateBody(Disc(new Vector2(10f, 5f)));
                 world.CreateJoint(sprung, default, JointDesc2D.Spring(Vector2.Zero, new Vector2(10f, 7f), 2f, 200f, 20f));
 
@@ -56,7 +57,7 @@ namespace Fomoxa.Networking.Rapier.Tests
             using (var world = new RapierWorld2D(Vector2.Zero))
             {
                 BodyHandle wheel = world.CreateBody(Bar(Vector2.Zero));
-                world.CreateJoint(wheel, default, new JointDesc2D(JointKind.Revolute, Vector2.Zero, 0f, Vector2.Zero, 0f).WithMotor(JointMotorDesc.Velocity(2f, 1000f, 1000f)));
+                world.CreateJoint(wheel, default, JointDesc2D.Revolute(Vector2.Zero, 0f, Vector2.Zero, 0f).WithMotor(JointAxis2D.Angular, JointMotorDesc.Velocity(2f, 1000f, 1000f)));
 
                 Run(world, 30);
 
@@ -87,7 +88,73 @@ namespace Fomoxa.Networking.Rapier.Tests
 
                 world.RemoveBody(late);
                 Assert.IsFalse(world.Contains(created));
-                Assert.Throws<ArgumentException>(() => world.CreateJoint(early, default, new JointDesc2D(JointKind.Spherical, Vector2.Zero, 0f, Vector2.Zero, 0f)));
+                Assert.Throws<ArgumentException>(() => world.CreateJoint(late, default, JointDesc2D.Fixed(Vector2.Zero, 0f, Vector2.Zero, 0f)));
+                Assert.Throws<ArgumentOutOfRangeException>(() => JointDesc2D.Fixed(Vector2.Zero, 0f, Vector2.Zero, 0f).WithAxis((JointAxis2D)3, JointMotion.Free));
+            }
+        }
+
+        [Test]
+        public void A2DJointOverItsBreakForceIsDisabledReportedOnceAndALoadedSnapshotJoinsItAgain()
+        {
+            using (var world = new RapierWorld2D(Gravity))
+            {
+                BodyHandle hanging = world.CreateBody(Disc(new Vector2(0f, 5f)));
+                BodyHandle held = world.CreateBody(Disc(new Vector2(5f, 5f)));
+                JointDesc2D weak = JointDesc2D.Fixed(Vector2.Zero, 0f, new Vector2(0f, 5f), 0f).WithBreak(1f, float.PositiveInfinity);
+                JointHandle snapping = world.CreateJoint(hanging, default, weak);
+                JointHandle holding = world.CreateJoint(held, default, JointDesc2D.Fixed(Vector2.Zero, 0f, new Vector2(5f, 5f), 0f).WithBreak(1000f, 1000f));
+                PhysicsSnapshot saved = world.CreateSnapshot();
+                world.Save(saved);
+                var broken = new List<JointHandle>();
+
+                world.Step(Tick);
+                world.CollectBrokenJoints(broken);
+                CollectionAssert.AreEqual(new[] { snapping }, broken);
+                world.SetJoint(snapping, weak.WithBreak(1000f, 1000f));
+                Run(world, 60);
+                world.CollectBrokenJoints(broken);
+
+                CollectionAssert.AreEqual(new[] { snapping }, broken);
+                Assert.IsTrue(world.Contains(snapping));
+                Assert.IsTrue(world.IsBroken(snapping));
+                Assert.IsFalse(world.IsBroken(holding));
+                Assert.Less(world.GetBody(hanging).Position.Y, 3f);
+                Assert.AreEqual(5f, world.GetBody(held).Position.Y, 0.01f);
+
+                world.Load(saved);
+                Assert.IsFalse(world.IsBroken(snapping));
+                world.Step(Tick);
+                broken.Clear();
+                world.CollectBrokenJoints(broken);
+                CollectionAssert.AreEqual(new[] { snapping }, broken);
+                Assert.Throws<ArgumentNullException>(() => world.CollectBrokenJoints(null));
+            }
+        }
+
+        [Test]
+        public void A2DReportOnlyJointKeepsHoldingAndTheBreakTorqueIsTakenAboutTheAnchor()
+        {
+            using (var world = new RapierWorld2D(Gravity))
+            {
+                BodyHandle hanging = world.CreateBody(Disc(new Vector2(0f, 5f)));
+                JointHandle reporting = world.CreateJoint(hanging, default, JointDesc2D.Fixed(Vector2.Zero, 0f, new Vector2(0f, 5f), 0f).WithBreakReport(5f, float.PositiveInfinity));
+                BodyHandle twisted = world.CreateBody(Disc(new Vector2(11f, 5f)));
+                JointHandle bends = world.CreateJoint(twisted, default, JointDesc2D.Fixed(new Vector2(-1f, 0f), 0f, new Vector2(10f, 5f), 0f).WithBreak(float.PositiveInfinity, 8.5f));
+                BodyHandle level = world.CreateBody(Disc(new Vector2(21f, 5f)));
+                JointHandle stiff = world.CreateJoint(level, default, JointDesc2D.Fixed(new Vector2(-1f, 0f), 0f, new Vector2(20f, 5f), 0f).WithBreak(11f, 11f));
+                var broken = new List<JointHandle>();
+
+                for (int tick = 0; tick < 30; tick++)
+                {
+                    world.Step(Tick);
+                    world.CollectBrokenJoints(broken);
+                }
+
+                Assert.AreEqual(30, broken.FindAll(reported => reported.Equals(reporting)).Count);
+                Assert.IsFalse(world.IsBroken(reporting));
+                Assert.AreEqual(5f, world.GetBody(hanging).Position.Y, 0.01f);
+                Assert.IsTrue(world.IsBroken(bends));
+                Assert.IsFalse(world.IsBroken(stiff));
             }
         }
 

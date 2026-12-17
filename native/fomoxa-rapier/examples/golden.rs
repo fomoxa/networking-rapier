@@ -13,6 +13,8 @@ const CCD_STEPS: u32 = 3;
 const JOINT_STEPS: u32 = 120;
 const JOINT_SNAPSHOT_AT: u32 = 60;
 const JOINT_RETUNE_AT: u32 = 70;
+const BREAK_STEPS: u32 = 120;
+const BREAK_SNAPSHOT_AT: u32 = 30;
 const CHARACTER_STEPS: u32 = 120;
 const CHARACTER_SNAPSHOT_AT: u32 = 60;
 const CHARACTER_LAYER: u32 = 1;
@@ -20,6 +22,19 @@ const SKIPPED_LAYER: u32 = 2;
 const EFFECTOR_STEPS: u32 = 120;
 const EFFECTOR_SNAPSHOT_AT: u32 = 60;
 const EFFECTOR_RETUNE_AT: u32 = 70;
+const FREE: u32 = 0;
+const LIN_X: usize = 0;
+const ANG_X_3D: usize = 3;
+const ANG_X_2D: usize = 2;
+const LINEAR_3D: u32 = 0b000111;
+const LINEAR_2D: u32 = 0b011;
+const FIXED_3D: u32 = 0b111111;
+const REVOLUTE_3D: u32 = 0b110111;
+const PRISMATIC_3D: u32 = 0b111110;
+const SPHERICAL_3D: u32 = 0b000111;
+const FIXED_2D: u32 = 0b111;
+const REVOLUTE_2D: u32 = 0b011;
+const PRISMATIC_2D: u32 = 0b110;
 const ALL: FrQueryFilter = FrQueryFilter { layer_mask: u32::MAX, exclude_body: 0, include_triggers: 1 };
 
 fn collider(shape: u32, half_extents: [f32; 3], radius: f32, half_height: f32, points: &[f32], triangles: &[u32]) -> FrCollider {
@@ -94,42 +109,70 @@ unsafe fn step_2d(world: *mut World2D, bodies: &[u32], tick: u32) {
     fr2_world_step(world, SECONDS);
 }
 
-fn joint_3d(kind: u32, position1: [f32; 3], position2: [f32; 3]) -> FrJoint {
+fn joint_3d(locked: u32, position1: [f32; 3], position2: [f32; 3]) -> FrJoint {
     FrJoint {
-        kind,
         position1,
         rotation1: IDENTITY,
         position2,
         rotation2: IDENTITY,
-        limits: [FrJointLimit::default(); 3],
-        motor: FrJointMotor::default(),
-        length: 0.0,
-        stiffness: 0.0,
-        damping: 0.0,
+        locked,
+        limited: 0,
+        coupled: 0,
+        limits: [FrJointLimit::default(); 6],
+        motors: [FrJointMotor::default(); 6],
         softness: FrJointSoftness::default(),
         contacts_enabled: 0,
+        break_force: f32::INFINITY,
+        break_torque: f32::INFINITY,
+        break_reports_only: 0,
     }
 }
 
-fn joint_2d(kind: u32, position1: [f32; 2], position2: [f32; 2]) -> FrJoint2D {
+fn joint_2d(locked: u32, position1: [f32; 2], position2: [f32; 2]) -> FrJoint2D {
     FrJoint2D {
-        kind,
         position1,
         rotation1: 0.0,
         position2,
         rotation2: 0.0,
-        limit: FrJointLimit::default(),
-        motor: FrJointMotor::default(),
-        length: 0.0,
-        stiffness: 0.0,
-        damping: 0.0,
+        locked,
+        limited: 0,
+        coupled: 0,
+        limits: [FrJointLimit::default(); 3],
+        motors: [FrJointMotor::default(); 3],
         softness: FrJointSoftness::default(),
         contacts_enabled: 0,
+        break_force: f32::INFINITY,
+        break_torque: f32::INFINITY,
+        break_reports_only: 0,
     }
 }
 
-fn limit(min: f32, max: f32) -> FrJointLimit {
-    FrJointLimit { enabled: 1, min, max }
+fn rope_3d(position1: [f32; 3], position2: [f32; 3], max_length: f32) -> FrJoint {
+    let mut rope = joint_3d(FREE, position1, position2);
+    rope.coupled = LINEAR_3D;
+    limit_3d(&mut rope, LIN_X, 0.0, max_length);
+    rope
+}
+
+fn rope_2d(position1: [f32; 2], position2: [f32; 2], max_length: f32) -> FrJoint2D {
+    let mut rope = joint_2d(FREE, position1, position2);
+    rope.coupled = LINEAR_2D;
+    limit_2d(&mut rope, LIN_X, 0.0, max_length);
+    rope
+}
+
+fn spring_motor(rest_length: f32, stiffness: f32, damping: f32) -> FrJointMotor {
+    FrJointMotor { enabled: 1, target_position: rest_length, target_velocity: 0.0, stiffness, damping, max_force: f32::MAX }
+}
+
+fn limit_3d(joint: &mut FrJoint, axis: usize, min: f32, max: f32) {
+    joint.limited |= 1 << axis;
+    joint.limits[axis] = FrJointLimit { min, max };
+}
+
+fn limit_2d(joint: &mut FrJoint2D, axis: usize, min: f32, max: f32) {
+    joint.limited |= 1 << axis;
+    joint.limits[axis] = FrJointLimit { min, max };
 }
 
 fn velocity_motor(target_velocity: f32) -> FrJointMotor {
@@ -277,29 +320,29 @@ unsafe fn joints_3d() {
         links.push(fr_body_create(world, 0, position.as_ptr(), IDENTITY.as_ptr(), 1.0, 0, 1.0, 0.0, 0.0, false, &link, 1));
     }
 
-    let mut hinge = joint_3d(1, [-0.5, 0.0, 0.0], [0.0, 10.0, 0.0]);
+    let mut hinge = joint_3d(REVOLUTE_3D, [-0.5, 0.0, 0.0], [0.0, 10.0, 0.0]);
     hinge.rotation1 = [0.0, -0.707_106_77, 0.0, 0.707_106_77];
     hinge.rotation2 = hinge.rotation1;
-    hinge.limits[0] = limit(-1.2, 1.2);
-    hinge.motor = velocity_motor(0.5);
+    limit_3d(&mut hinge, ANG_X_3D, -1.2, 1.2);
+    hinge.motors[ANG_X_3D] = velocity_motor(0.5);
     let hinge_id = fr_joint_create(world, links[0], 0, &hinge);
-    let mut ball = joint_3d(3, [0.5, 0.0, 0.0], [-0.5, 0.0, 0.0]);
-    ball.limits = [limit(-0.3, 0.3), limit(-0.6, 0.6), limit(-0.6, 0.6)];
+    let mut ball = joint_3d(SPHERICAL_3D, [0.5, 0.0, 0.0], [-0.5, 0.0, 0.0]);
+    limit_3d(&mut ball, ANG_X_3D, -0.3, 0.3);
+    limit_3d(&mut ball, ANG_X_3D + 1, -0.6, 0.6);
+    limit_3d(&mut ball, ANG_X_3D + 2, -0.6, 0.6);
     fr_joint_create(world, links[0], links[1], &ball);
-    let mut slider = joint_3d(2, [0.5, 0.0, 0.0], [-0.5, 0.0, 0.0]);
-    slider.limits[0] = limit(-0.2, 0.2);
-    slider.motor = position_motor(0.1);
+    let mut slider = joint_3d(PRISMATIC_3D, [0.5, 0.0, 0.0], [-0.5, 0.0, 0.0]);
+    limit_3d(&mut slider, LIN_X, -0.2, 0.2);
+    slider.motors[LIN_X] = position_motor(0.1);
     fr_joint_create(world, links[1], links[2], &slider);
-    let mut weld = joint_3d(0, [0.5, 0.0, 0.0], [-0.5, 0.0, 0.0]);
+    let mut weld = joint_3d(FIXED_3D, [0.5, 0.0, 0.0], [-0.5, 0.0, 0.0]);
     weld.softness = FrJointSoftness { frequency: 10.0, damping_ratio: 1.0 };
     fr_joint_create(world, links[2], links[3], &weld);
-    let mut rope = joint_3d(4, [0.5, 0.0, 0.0], [-0.5, 0.0, 0.0]);
-    rope.length = 1.5;
+    let rope = rope_3d([0.5, 0.0, 0.0], [-0.5, 0.0, 0.0], 1.5);
     let rope_id = fr_joint_create(world, links[3], links[4], &rope);
-    let mut spring = joint_3d(5, [0.5, 0.0, 0.0], [-0.5, 0.0, 0.0]);
-    spring.length = 1.0;
-    spring.stiffness = 30.0;
-    spring.damping = 2.0;
+    let mut spring = joint_3d(FREE, [0.5, 0.0, 0.0], [-0.5, 0.0, 0.0]);
+    spring.coupled = LINEAR_3D;
+    spring.motors[LIN_X] = spring_motor(1.0, 30.0, 2.0);
     fr_joint_create(world, links[4], links[5], &spring);
 
     let mut saved = Vec::new();
@@ -307,13 +350,12 @@ unsafe fn joints_3d() {
     let mut at_snapshot = 0;
     for tick in 1..=JOINT_STEPS {
         if tick == JOINT_SNAPSHOT_AT + 1 {
-            let mut tether = joint_3d(4, [0.5, 0.0, 0.0], [8.0, 12.0, 0.0]);
-            tether.length = 3.0;
+            let tether = rope_3d([0.5, 0.0, 0.0], [8.0, 12.0, 0.0], 3.0);
             late = fr_joint_create(world, links[5], 0, &tether);
         }
 
         if tick == JOINT_RETUNE_AT {
-            hinge.motor = velocity_motor(-1.0);
+            hinge.motors[ANG_X_3D] = velocity_motor(-1.0);
             assert!(fr_joint_set(world, hinge_id, &hinge));
         }
 
@@ -493,6 +535,7 @@ unsafe fn run_3d() {
     contacts_3d(world, &bodies);
     fr_world_destroy(world);
     joints_3d();
+    joint_break_3d();
     character_3d();
 }
 
@@ -687,6 +730,7 @@ unsafe fn run_2d() {
     contacts_2d(world, &bodies);
     fr2_world_destroy(world);
     joints_2d();
+    joint_break_2d();
     character_2d();
     effectors_2d();
 }
@@ -769,24 +813,22 @@ unsafe fn joints_2d() {
         links.push(fr2_body_create(world, 0, 0.5 + index as f32, 10.0, 0.0, 1.0, 0, 1.0, 0.0, 0.0, false, &link, 1));
     }
 
-    let mut hinge = joint_2d(1, [-0.5, 0.0], [0.0, 10.0]);
-    hinge.limit = limit(-1.2, 1.2);
-    hinge.motor = velocity_motor(0.5);
+    let mut hinge = joint_2d(REVOLUTE_2D, [-0.5, 0.0], [0.0, 10.0]);
+    limit_2d(&mut hinge, ANG_X_2D, -1.2, 1.2);
+    hinge.motors[ANG_X_2D] = velocity_motor(0.5);
     let hinge_id = fr2_joint_create(world, links[0], 0, &hinge);
-    let mut slider = joint_2d(2, [0.5, 0.0], [-0.5, 0.0]);
-    slider.limit = limit(-0.2, 0.2);
-    slider.motor = position_motor(0.1);
+    let mut slider = joint_2d(PRISMATIC_2D, [0.5, 0.0], [-0.5, 0.0]);
+    limit_2d(&mut slider, LIN_X, -0.2, 0.2);
+    slider.motors[LIN_X] = position_motor(0.1);
     fr2_joint_create(world, links[0], links[1], &slider);
-    let mut weld = joint_2d(0, [0.5, 0.0], [-0.5, 0.0]);
+    let mut weld = joint_2d(FIXED_2D, [0.5, 0.0], [-0.5, 0.0]);
     weld.softness = FrJointSoftness { frequency: 10.0, damping_ratio: 1.0 };
     fr2_joint_create(world, links[1], links[2], &weld);
-    let mut rope = joint_2d(4, [0.5, 0.0], [-0.5, 0.0]);
-    rope.length = 1.5;
+    let rope = rope_2d([0.5, 0.0], [-0.5, 0.0], 1.5);
     let rope_id = fr2_joint_create(world, links[2], links[3], &rope);
-    let mut spring = joint_2d(5, [0.5, 0.0], [-0.5, 0.0]);
-    spring.length = 1.0;
-    spring.stiffness = 30.0;
-    spring.damping = 2.0;
+    let mut spring = joint_2d(FREE, [0.5, 0.0], [-0.5, 0.0]);
+    spring.coupled = LINEAR_2D;
+    spring.motors[LIN_X] = spring_motor(1.0, 30.0, 2.0);
     fr2_joint_create(world, links[3], links[4], &spring);
 
     let mut saved = Vec::new();
@@ -794,13 +836,12 @@ unsafe fn joints_2d() {
     let mut at_snapshot = 0;
     for tick in 1..=JOINT_STEPS {
         if tick == JOINT_SNAPSHOT_AT + 1 {
-            let mut tether = joint_2d(4, [0.5, 0.0], [7.0, 12.0]);
-            tether.length = 3.0;
+            let tether = rope_2d([0.5, 0.0], [7.0, 12.0], 3.0);
             late = fr2_joint_create(world, links[4], 0, &tether);
         }
 
         if tick == JOINT_RETUNE_AT {
-            hinge.motor = velocity_motor(-1.0);
+            hinge.motors[ANG_X_2D] = velocity_motor(-1.0);
             assert!(fr2_joint_set(world, hinge_id, &hinge));
         }
 
@@ -826,6 +867,89 @@ unsafe fn joints_2d() {
     assert!(fr2_joint_remove(world, rope_id));
     assert!(fr2_world_load(world, saved.as_ptr(), saved.len() as u32));
     println!("2d joints load {} {}", fr2_joint_contains(world, late), fr2_joint_contains(world, rope_id));
+    fr2_world_destroy(world);
+}
+
+unsafe fn broken_3d(world: *mut World) -> Vec<u32> {
+    let mut found = vec![0u32; fr_joint_broken(world, ptr::null_mut(), 0) as usize];
+    fr_joint_broken(world, found.as_mut_ptr(), found.len() as u32);
+    found
+}
+
+unsafe fn broken_2d(world: *mut World2D) -> Vec<u32> {
+    let mut found = vec![0u32; fr2_joint_broken(world, ptr::null_mut(), 0) as usize];
+    fr2_joint_broken(world, found.as_mut_ptr(), found.len() as u32);
+    found
+}
+
+unsafe fn break_steps_3d(world: *mut World, body: u32, joint: u32, ticks: std::ops::RangeInclusive<u32>) -> u32 {
+    let mut broke_at = 0;
+    for tick in ticks {
+        fr_body_add_force(world, body, 0.0, -(tick as f32) * 0.5, 0.0);
+        fr_world_step(world, SECONDS);
+        if broken_3d(world) == [joint] {
+            broke_at = tick;
+        }
+    }
+
+    broke_at
+}
+
+unsafe fn break_steps_2d(world: *mut World2D, body: u32, joint: u32, ticks: std::ops::RangeInclusive<u32>) -> u32 {
+    let mut broke_at = 0;
+    for tick in ticks {
+        fr2_body_add_force(world, body, 0.0, -(tick as f32) * 0.5);
+        fr2_world_step(world, SECONDS);
+        if broken_2d(world) == [joint] {
+            broke_at = tick;
+        }
+    }
+
+    broke_at
+}
+
+unsafe fn joint_break_3d() {
+    let world = fr_world_create(0.0, -9.81, 0.0);
+    let link = collider(0, [0.4, 0.1, 0.1], 0.0, 0.0, &[], &[]);
+    let position = [0.5, 10.0, 0.0];
+    let body = fr_body_create(world, 0, position.as_ptr(), IDENTITY.as_ptr(), 1.0, 0, 1.0, 0.0, 0.0, false, &link, 1);
+    let mut weld = joint_3d(FIXED_3D, [-0.5, 0.0, 0.0], [0.0, 10.0, 0.0]);
+    weld.break_force = 40.0;
+    let joint = fr_joint_create(world, body, 0, &weld);
+    let before = break_steps_3d(world, body, joint, 1..=BREAK_SNAPSHOT_AT);
+    let saved = snapshot_3d(world);
+    let broke_at = break_steps_3d(world, body, joint, BREAK_SNAPSHOT_AT + 1..=BREAK_STEPS);
+    let at_end = fr_world_hash(world);
+    let after = snapshot_3d(world);
+    println!("3d joint break {} {} {:016x}", before, broke_at, at_end);
+    assert!(fr_world_load(world, saved.as_ptr(), saved.len() as u32));
+    let loaded_broken = fr_joint_is_broken(world, joint);
+    let replayed = break_steps_3d(world, body, joint, BREAK_SNAPSHOT_AT + 1..=BREAK_STEPS);
+    println!("3d joint break replay {} {}", replayed == broke_at, fr_world_hash(world) == at_end);
+    assert!(fr_world_load(world, after.as_ptr(), after.len() as u32));
+    println!("3d joint break load {} {} {}", loaded_broken, fr_joint_is_broken(world, joint), fr_joint_contains(world, joint));
+    fr_world_destroy(world);
+}
+
+unsafe fn joint_break_2d() {
+    let world = fr2_world_create(0.0, -9.81);
+    let link = collider_2d(0, [0.4, 0.1], 0.0, 0.0, &[]);
+    let body = fr2_body_create(world, 0, 0.5, 10.0, 0.0, 1.0, 0, 1.0, 0.0, 0.0, false, &link, 1);
+    let mut weld = joint_2d(FIXED_2D, [-0.5, 0.0], [0.0, 10.0]);
+    weld.break_torque = 20.0;
+    let joint = fr2_joint_create(world, body, 0, &weld);
+    let before = break_steps_2d(world, body, joint, 1..=BREAK_SNAPSHOT_AT);
+    let saved = snapshot_2d(world);
+    let broke_at = break_steps_2d(world, body, joint, BREAK_SNAPSHOT_AT + 1..=BREAK_STEPS);
+    let at_end = fr2_world_hash(world);
+    let after = snapshot_2d(world);
+    println!("2d joint break {} {} {:016x}", before, broke_at, at_end);
+    assert!(fr2_world_load(world, saved.as_ptr(), saved.len() as u32));
+    let loaded_broken = fr2_joint_is_broken(world, joint);
+    let replayed = break_steps_2d(world, body, joint, BREAK_SNAPSHOT_AT + 1..=BREAK_STEPS);
+    println!("2d joint break replay {} {}", replayed == broke_at, fr2_world_hash(world) == at_end);
+    assert!(fr2_world_load(world, after.as_ptr(), after.len() as u32));
+    println!("2d joint break load {} {} {}", loaded_broken, fr2_joint_is_broken(world, joint), fr2_joint_contains(world, joint));
     fr2_world_destroy(world);
 }
 

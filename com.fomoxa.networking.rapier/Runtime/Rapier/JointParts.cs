@@ -2,14 +2,28 @@ using System;
 
 namespace Fomoxa.Networking.Rapier
 {
-    public enum JointKind
+    public enum JointAxis
     {
-        Fixed,
-        Revolute,
-        Prismatic,
-        Spherical,
-        Rope,
-        Spring,
+        LinearX,
+        LinearY,
+        LinearZ,
+        AngularX,
+        AngularY,
+        AngularZ,
+    }
+
+    public enum JointAxis2D
+    {
+        LinearX,
+        LinearY,
+        Angular,
+    }
+
+    public enum JointMotion
+    {
+        Locked,
+        Limited,
+        Free,
     }
 
     public readonly struct JointLimit
@@ -23,14 +37,11 @@ namespace Fomoxa.Networking.Rapier
 
             Min = min;
             Max = max;
-            IsEnabled = true;
         }
 
         public float Min { get; }
 
         public float Max { get; }
-
-        public bool IsEnabled { get; }
     }
 
     public readonly struct JointMotorDesc
@@ -85,5 +96,84 @@ namespace Fomoxa.Networking.Rapier
         public float DampingRatio { get; }
 
         public bool IsSet => Frequency > 0f;
+    }
+
+    internal readonly struct JointAxes<T>
+    {
+        private readonly T first;
+        private readonly T second;
+        private readonly T third;
+        private readonly T fourth;
+        private readonly T fifth;
+        private readonly T sixth;
+
+        private JointAxes(T first, T second, T third, T fourth, T fifth, T sixth)
+        {
+            this.first = first;
+            this.second = second;
+            this.third = third;
+            this.fourth = fourth;
+            this.fifth = fifth;
+            this.sixth = sixth;
+        }
+
+        public T this[int axis]
+        {
+            get
+            {
+                switch (axis)
+                {
+                    case 0:
+                        return first;
+                    case 1:
+                        return second;
+                    case 2:
+                        return third;
+                    case 3:
+                        return fourth;
+                    case 4:
+                        return fifth;
+                    default:
+                        return sixth;
+                }
+            }
+        }
+
+        public JointAxes<T> With(int axis, T value) => new JointAxes<T>(
+            axis == 0 ? value : first,
+            axis == 1 ? value : second,
+            axis == 2 ? value : third,
+            axis == 3 ? value : fourth,
+            axis == 4 ? value : fifth,
+            axis == 5 ? value : sixth);
+    }
+
+    internal static class JointChecks
+    {
+        public static int Bit(int axis, int count, string name)
+        {
+            if (axis < 0 || axis >= count)
+            {
+                throw new ArgumentOutOfRangeException(name, axis, "not an axis of this joint");
+            }
+
+            return 1 << axis;
+        }
+
+        public static void Motion(JointMotion motion)
+        {
+            if (motion != JointMotion.Locked && motion != JointMotion.Limited && motion != JointMotion.Free)
+            {
+                throw new ArgumentOutOfRangeException(nameof(motion), motion, "not a joint motion");
+            }
+        }
+
+        public static void Threshold(float value, string name)
+        {
+            if (!(value >= 0f))
+            {
+                throw new ArgumentOutOfRangeException(name, value, "a break threshold must not be negative or NaN");
+            }
+        }
     }
 }

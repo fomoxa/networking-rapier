@@ -176,11 +176,10 @@ namespace Fomoxa.Networking.Rapier
         [StructLayout(LayoutKind.Sequential)]
         internal struct JointLimit
         {
-            public uint Enabled;
             public float Min;
             public float Max;
 
-            public static JointLimit Of(in Rapier.JointLimit limit) => new JointLimit { Enabled = limit.IsEnabled ? 1u : 0u, Min = limit.Min, Max = limit.Max };
+            public static JointLimit Of(in Rapier.JointLimit limit) => new JointLimit { Min = limit.Min, Max = limit.Max };
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -207,7 +206,6 @@ namespace Fomoxa.Networking.Rapier
         [StructLayout(LayoutKind.Sequential)]
         internal struct Joint
         {
-            public uint Kind;
             public float Position1X;
             public float Position1Y;
             public float Position1Z;
@@ -222,20 +220,30 @@ namespace Fomoxa.Networking.Rapier
             public float Rotation2Y;
             public float Rotation2Z;
             public float Rotation2W;
-            public JointLimit Limit;
-            public JointLimit SwingLimitY;
-            public JointLimit SwingLimitZ;
-            public JointMotor Motor;
-            public float Length;
-            public float Stiffness;
-            public float Damping;
+            public uint Locked;
+            public uint Limited;
+            public uint Coupled;
+            public JointLimit Limit0;
+            public JointLimit Limit1;
+            public JointLimit Limit2;
+            public JointLimit Limit3;
+            public JointLimit Limit4;
+            public JointLimit Limit5;
+            public JointMotor Motor0;
+            public JointMotor Motor1;
+            public JointMotor Motor2;
+            public JointMotor Motor3;
+            public JointMotor Motor4;
+            public JointMotor Motor5;
             public float SoftnessFrequency;
             public float SoftnessDampingRatio;
             public uint ContactsEnabled;
+            public float BreakForce;
+            public float BreakTorque;
+            public uint BreakReportsOnly;
 
             public static Joint Of(in JointDesc desc) => new Joint
             {
-                Kind = (uint)desc.Kind,
                 Position1X = desc.AnchorA.X,
                 Position1Y = desc.AnchorA.Y,
                 Position1Z = desc.AnchorA.Z,
@@ -250,16 +258,27 @@ namespace Fomoxa.Networking.Rapier
                 Rotation2Y = desc.FrameB.Y,
                 Rotation2Z = desc.FrameB.Z,
                 Rotation2W = desc.FrameB.W,
-                Limit = JointLimit.Of(desc.Limit),
-                SwingLimitY = JointLimit.Of(desc.SwingLimitY),
-                SwingLimitZ = JointLimit.Of(desc.SwingLimitZ),
-                Motor = JointMotor.Of(desc.Motor),
-                Length = desc.Length,
-                Stiffness = desc.Stiffness,
-                Damping = desc.Damping,
+                Locked = (uint)desc.LockedMask,
+                Limited = (uint)desc.LimitedMask,
+                Coupled = desc.CoupledLinearAxes ? JointDesc.LinearAxes : 0u,
+                Limit0 = JointLimit.Of(desc.LimitOf(JointAxis.LinearX)),
+                Limit1 = JointLimit.Of(desc.LimitOf(JointAxis.LinearY)),
+                Limit2 = JointLimit.Of(desc.LimitOf(JointAxis.LinearZ)),
+                Limit3 = JointLimit.Of(desc.LimitOf(JointAxis.AngularX)),
+                Limit4 = JointLimit.Of(desc.LimitOf(JointAxis.AngularY)),
+                Limit5 = JointLimit.Of(desc.LimitOf(JointAxis.AngularZ)),
+                Motor0 = JointMotor.Of(desc.MotorOf(JointAxis.LinearX)),
+                Motor1 = JointMotor.Of(desc.MotorOf(JointAxis.LinearY)),
+                Motor2 = JointMotor.Of(desc.MotorOf(JointAxis.LinearZ)),
+                Motor3 = JointMotor.Of(desc.MotorOf(JointAxis.AngularX)),
+                Motor4 = JointMotor.Of(desc.MotorOf(JointAxis.AngularY)),
+                Motor5 = JointMotor.Of(desc.MotorOf(JointAxis.AngularZ)),
                 SoftnessFrequency = desc.Softness.Frequency,
                 SoftnessDampingRatio = desc.Softness.DampingRatio,
                 ContactsEnabled = desc.ContactsEnabled ? 1u : 0u,
+                BreakForce = desc.BreakForce,
+                BreakTorque = desc.BreakTorque,
+                BreakReportsOnly = desc.BreakReportsOnly ? 1u : 0u,
             };
         }
 
@@ -337,39 +356,51 @@ namespace Fomoxa.Networking.Rapier
         [StructLayout(LayoutKind.Sequential)]
         internal struct Joint2D
         {
-            public uint Kind;
             public float Position1X;
             public float Position1Y;
             public float Rotation1;
             public float Position2X;
             public float Position2Y;
             public float Rotation2;
-            public JointLimit Limit;
-            public JointMotor Motor;
-            public float Length;
-            public float Stiffness;
-            public float Damping;
+            public uint Locked;
+            public uint Limited;
+            public uint Coupled;
+            public JointLimit Limit0;
+            public JointLimit Limit1;
+            public JointLimit Limit2;
+            public JointMotor Motor0;
+            public JointMotor Motor1;
+            public JointMotor Motor2;
             public float SoftnessFrequency;
             public float SoftnessDampingRatio;
             public uint ContactsEnabled;
+            public float BreakForce;
+            public float BreakTorque;
+            public uint BreakReportsOnly;
 
             public static Joint2D Of(in JointDesc2D desc) => new Joint2D
             {
-                Kind = (uint)desc.Kind,
                 Position1X = desc.AnchorA.X,
                 Position1Y = desc.AnchorA.Y,
                 Rotation1 = desc.FrameA,
                 Position2X = desc.AnchorB.X,
                 Position2Y = desc.AnchorB.Y,
                 Rotation2 = desc.FrameB,
-                Limit = JointLimit.Of(desc.Limit),
-                Motor = JointMotor.Of(desc.Motor),
-                Length = desc.Length,
-                Stiffness = desc.Stiffness,
-                Damping = desc.Damping,
+                Locked = (uint)desc.LockedMask,
+                Limited = (uint)desc.LimitedMask,
+                Coupled = desc.CoupledLinearAxes ? JointDesc2D.LinearAxes : 0u,
+                Limit0 = JointLimit.Of(desc.LimitOf(JointAxis2D.LinearX)),
+                Limit1 = JointLimit.Of(desc.LimitOf(JointAxis2D.LinearY)),
+                Limit2 = JointLimit.Of(desc.LimitOf(JointAxis2D.Angular)),
+                Motor0 = JointMotor.Of(desc.MotorOf(JointAxis2D.LinearX)),
+                Motor1 = JointMotor.Of(desc.MotorOf(JointAxis2D.LinearY)),
+                Motor2 = JointMotor.Of(desc.MotorOf(JointAxis2D.Angular)),
                 SoftnessFrequency = desc.Softness.Frequency,
                 SoftnessDampingRatio = desc.Softness.DampingRatio,
                 ContactsEnabled = desc.ContactsEnabled ? 1u : 0u,
+                BreakForce = desc.BreakForce,
+                BreakTorque = desc.BreakTorque,
+                BreakReportsOnly = desc.BreakReportsOnly ? 1u : 0u,
             };
         }
 
@@ -520,6 +551,13 @@ namespace Fomoxa.Networking.Rapier
         [DllImport(Library)]
         [return: MarshalAs(UnmanagedType.U1)]
         internal static extern bool fr_joint_set(IntPtr world, uint joint, in Joint recipe);
+
+        [DllImport(Library)]
+        [return: MarshalAs(UnmanagedType.U1)]
+        internal static extern bool fr_joint_is_broken(IntPtr world, uint joint);
+
+        [DllImport(Library)]
+        internal static extern uint fr_joint_broken(IntPtr world, [Out] uint[] joints, uint capacity);
 
         [DllImport(Library)]
         [return: MarshalAs(UnmanagedType.U1)]
@@ -740,6 +778,13 @@ namespace Fomoxa.Networking.Rapier
         [DllImport(Library)]
         [return: MarshalAs(UnmanagedType.U1)]
         internal static extern bool fr2_joint_set(IntPtr world, uint joint, in Joint2D recipe);
+
+        [DllImport(Library)]
+        [return: MarshalAs(UnmanagedType.U1)]
+        internal static extern bool fr2_joint_is_broken(IntPtr world, uint joint);
+
+        [DllImport(Library)]
+        internal static extern uint fr2_joint_broken(IntPtr world, [Out] uint[] joints, uint capacity);
 
         [DllImport(Library)]
         [return: MarshalAs(UnmanagedType.U1)]

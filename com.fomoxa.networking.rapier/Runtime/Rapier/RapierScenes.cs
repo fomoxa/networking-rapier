@@ -35,6 +35,9 @@ namespace Fomoxa.Networking.Rapier
         private readonly List<(uint Scene, uint SceneId)> leavingFiles = new List<(uint Scene, uint SceneId)>();
         private readonly Dictionary<uint, PrefabJoint[]> prefabJoints = new Dictionary<uint, PrefabJoint[]>();
         private readonly Dictionary<uint, PrefabJoint2D[]> prefabJoints2D = new Dictionary<uint, PrefabJoint2D[]>();
+        private readonly Dictionary<(IPhysicsSimulation World, JointHandle Joint), INetworkEntity> jointOwners = new Dictionary<(IPhysicsSimulation World, JointHandle Joint), INetworkEntity>();
+        private readonly List<JointHandle> brokenJoints = new List<JointHandle>();
+        private readonly List<(IPhysicsSimulation World, JointHandle Joint)> leavingJoints = new List<(IPhysicsSimulation World, JointHandle Joint)>();
         private int nextStatic = 1;
 
         public RapierScenes()
@@ -47,6 +50,10 @@ namespace Fomoxa.Networking.Rapier
             RapierPackage.CheckCore();
             this.gravity = gravity;
         }
+
+        public event Action<INetworkEntity, JointHandle> JointBroken;
+
+        internal event Action<IPhysicsSimulation, INetworkEntity, JointHandle> JointBrokenIn;
 
         public PhysicsBackend Backend => PhysicsBackend.Rapier;
 
@@ -80,7 +87,7 @@ namespace Fomoxa.Networking.Rapier
         {
             if (!worlds.TryGetValue(scene.Id, out RapierWorld world))
             {
-                world = new RapierWorld(gravity);
+                world = new RapierWorld(gravity) { Stepped = ReportBrokenJoints };
                 if (layers.TryGetValue(scene.Id, out List<uint> masks))
                 {
                     world.SetLayerCollisions(masks);
@@ -96,7 +103,7 @@ namespace Fomoxa.Networking.Rapier
         {
             if (!worlds2D.TryGetValue(scene.Id, out RapierWorld2D world))
             {
-                world = new RapierWorld2D(new Vector2(gravity.X, gravity.Y));
+                world = new RapierWorld2D(new Vector2(gravity.X, gravity.Y)) { Stepped = ReportBrokenJoints };
                 if (layers2D.TryGetValue(scene.Id, out List<uint> masks))
                 {
                     world.SetLayerCollisions(masks);
@@ -463,11 +470,21 @@ namespace Fomoxa.Networking.Rapier
             return unowned2D[index].World.AddEffector(unowned2D[index].Handle, colliders, desc);
         }
 
-        public JointHandle CreateJoint(INetworkEntity owner, PhysicsBody a, PhysicsBody b, in JointDesc desc) =>
-            ((RapierWorld)OwnerWorld(owner, a.Handle, false)).CreateJoint(a.Handle, b.Handle, desc);
+        public JointHandle CreateJoint(INetworkEntity owner, PhysicsBody a, PhysicsBody b, in JointDesc desc)
+        {
+            var world = (RapierWorld)OwnerWorld(owner, a.Handle, false);
+            JointHandle joint = world.CreateJoint(a.Handle, b.Handle, desc);
+            jointOwners[(world, joint)] = owner;
+            return joint;
+        }
 
-        public JointHandle CreateJoint(INetworkEntity owner, PhysicsBody2D a, PhysicsBody2D b, in JointDesc2D desc) =>
-            ((RapierWorld2D)OwnerWorld(owner, a.Handle, true)).CreateJoint(a.Handle, b.Handle, desc);
+        public JointHandle CreateJoint(INetworkEntity owner, PhysicsBody2D a, PhysicsBody2D b, in JointDesc2D desc)
+        {
+            var world = (RapierWorld2D)OwnerWorld(owner, a.Handle, true);
+            JointHandle joint = world.CreateJoint(a.Handle, b.Handle, desc);
+            jointOwners[(world, joint)] = owner;
+            return joint;
+        }
 
         public CharacterMove MoveCharacter(INetworkEntity owner, PhysicsBody body, Vector3 desired, float seconds, in CharacterSettings settings) =>
             MoveCharacter(owner, body, desired, seconds, settings, QueryFilter.All);
@@ -583,6 +600,7 @@ namespace Fomoxa.Networking.Rapier
                 part.World.RemoveBody(part.Handle);
             }
 
+            ForgetJoints((world, owner) => owner == entity);
             released.Add(entity);
         }
 
@@ -768,6 +786,7 @@ namespace Fomoxa.Networking.Rapier
             unowned.Clear();
             unowned2D.Clear();
             released.Clear();
+            jointOwners.Clear();
         }
 
         private static void Remember<T>(Dictionary<uint, T[]> into, uint prefabId, IReadOnlyList<T> joints)
@@ -931,6 +950,53 @@ namespace Fomoxa.Networking.Rapier
             }
 
             forgotten.Clear();
+            ForgetJoints((owned, owner) => ReferenceEquals(owned, world));
+        }
+
+        private void ForgetJoints(Func<IPhysicsSimulation, INetworkEntity, bool> leaves)
+        {
+            leavingJoints.Clear();
+            foreach (KeyValuePair<(IPhysicsSimulation World, JointHandle Joint), INetworkEntity> entry in jointOwners)
+            {
+                if (leaves(entry.Key.World, entry.Value))
+                {
+                    leavingJoints.Add(entry.Key);
+                }
+            }
+
+            foreach ((IPhysicsSimulation World, JointHandle Joint) key in leavingJoints)
+            {
+                jointOwners.Remove(key);
+            }
+
+            leavingJoints.Clear();
+        }
+
+        private void ReportBrokenJoints(IPhysicsSimulation world)
+        {
+            if (JointBroken == null && JointBrokenIn == null)
+            {
+                return;
+            }
+
+            brokenJoints.Clear();
+            if (world is RapierWorld world3D)
+            {
+                world3D.CollectBrokenJoints(brokenJoints);
+            }
+            else if (world is RapierWorld2D world2D)
+            {
+                world2D.CollectBrokenJoints(brokenJoints);
+            }
+
+            foreach (JointHandle joint in brokenJoints)
+            {
+                INetworkEntity owner = jointOwners.TryGetValue((world, joint), out INetworkEntity found) ? found : null;
+                JointBrokenIn?.Invoke(world, owner, joint);
+                JointBroken?.Invoke(owner, joint);
+            }
+
+            brokenJoints.Clear();
         }
 
         private int Count2D(INetworkEntity entity)

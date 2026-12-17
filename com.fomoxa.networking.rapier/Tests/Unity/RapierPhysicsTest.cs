@@ -737,7 +737,7 @@ namespace Fomoxa.Unity.Rapier.Tests
         }
 
         [Test]
-        public void JointsOfAPrefabAreBuiltAtSpawnAndJointsRapierCannotBuildAreReported()
+        public void JointsOfAPrefabAreBuiltAtSpawnBreakAndJointsRapierCannotBuildAreReported()
         {
             var outside = new GameObject("Outside body");
             created.Add(outside);
@@ -756,12 +756,14 @@ namespace Fomoxa.Unity.Rapier.Tests
                 var breakable = Limb(chain.transform, "Breakable", new Vector3(0f, 0f, -1f)).AddComponent<FixedJoint>();
                 breakable.connectedBody = root;
                 breakable.breakForce = 50f;
+                GameObject snapping = Limb(chain.transform, "Snapping", new Vector3(2f, 0f, -2f));
+                snapping.AddComponent<FixedJoint>().connectedBody = root;
+                snapping.GetComponent<FixedJoint>().breakForce = 1f;
+                snapping.AddComponent<JointBreakListener>();
             });
             NetworkManager server = Manager(chainPrefab);
             server.ServerManager.StartConnection(1);
-            LogAssert.Expect(LogType.Error, new Regex("^ConfigurableJoint on Loose is not supported under Rapier"));
             LogAssert.Expect(LogType.Error, new Regex("^FixedJoint on Outside: the connected body is not a body of the same NetworkObject"));
-            LogAssert.Expect(LogType.Error, new Regex("^FixedJoint on Breakable: Rapier joints do not break"));
             NetworkObject chained = Spawn(server, chainPrefab, new Vector3(0f, 5f, 0f));
 
             RunFrames(120);
@@ -773,6 +775,47 @@ namespace Fomoxa.Unity.Rapier.Tests
             Assert.Less(link.position.y, 4.9f);
             Assert.Less(Vector3.Distance(chained.transform.TransformPoint(new Vector3(0f, 0f, -1f)), breakableLimb.position), 0.02f);
             Assert.Less(chained.transform.Find("Loose").position.y, 0f);
+            Transform snapped = chained.transform.Find("Snapping");
+            Assert.IsNull(snapped.GetComponent<FixedJoint>());
+            CollectionAssert.AreEqual(new[] { 1f }, snapped.GetComponent<JointBreakListener>().Forces);
+            Assert.Less(snapped.position.y, 0f);
+            Assert.IsNotNull(breakableLimb.GetComponent<FixedJoint>());
+        }
+
+        [Test]
+        public void A2DJointThatBreaksIsDisabledOrDestroyedAsItsBreakActionSays()
+        {
+            NetworkObject chainPrefab = Prefab("Chain2D", ChainPrefabId, chain =>
+            {
+                chain.AddComponent<CircleCollider2D>().radius = 0.25f;
+                Rigidbody2D root = chain.AddComponent<Rigidbody2D>();
+                chain.AddComponent<HingeJoint2D>();
+                Weld2D(chain.transform, "Disabled", new Vector2(1f, 0f), root, JointBreakAction2D.Disable);
+                Weld2D(chain.transform, "Destroyed", new Vector2(-1f, 0f), root, JointBreakAction2D.Destroy);
+                Weld2D(chain.transform, "Ignored", new Vector2(0f, -1f), root, JointBreakAction2D.Ignore);
+                Weld2D(chain.transform, "Reported", new Vector2(0f, 1f), root, JointBreakAction2D.CallbackOnly);
+            });
+            NetworkManager server = Manager(chainPrefab);
+            server.ServerManager.StartConnection(1);
+            NetworkObject chained = Spawn(server, chainPrefab, new Vector3(0f, 5f, 0f));
+
+            RunFrames(60);
+
+            Transform disabled = chained.transform.Find("Disabled");
+            Transform destroyed = chained.transform.Find("Destroyed");
+            Transform ignoredBone = chained.transform.Find("Ignored");
+            Assert.IsFalse(disabled.GetComponent<FixedJoint2D>().enabled);
+            Assert.IsNull(destroyed.GetComponent<FixedJoint2D>());
+            Assert.IsTrue(ignoredBone.GetComponent<FixedJoint2D>().enabled);
+            Transform reported = chained.transform.Find("Reported");
+            Assert.IsTrue(reported.GetComponent<FixedJoint2D>().enabled);
+            Assert.Less(Vector3.Distance(chained.transform.TransformPoint(new Vector3(0f, 1f, 0f)), reported.position), 0.05f);
+            Assert.Greater(reported.GetComponent<JointBreakListener>().Joints2D.Count, 30);
+            CollectionAssert.AreEqual(new[] { "Reported" }, reported.GetComponent<JointBreakListener>().Joints2D.Distinct());
+            Assert.Less(disabled.position.y, 4f);
+            Assert.Less(destroyed.position.y, 4f);
+            Assert.Less(Vector3.Distance(chained.transform.TransformPoint(new Vector3(0f, -1f, 0f)), ignoredBone.position), 0.05f);
+            CollectionAssert.AreEquivalent(new[] { "Disabled", "Destroyed" }, disabled.GetComponent<JointBreakListener>().Joints2D.Concat(destroyed.GetComponent<JointBreakListener>().Joints2D));
         }
 
         [Test]
@@ -1239,7 +1282,7 @@ namespace Fomoxa.Unity.Rapier.Tests
             RunFrames(2);
             RapierScenes scenes = server.GetComponent<RapierPhysics>().Scenes;
             Quaternion vertical = Quaternion.AngleAxis(90f, Vector3.forward);
-            JointDesc hinge = NetworkJoints.Create(JointKind.Revolute, new Vector3(-0.5f, 0f, 0f), vertical, new Vector3(-0.5f, 1f, 0f), vertical);
+            JointDesc hinge = NetworkJoints.Revolute(new Vector3(-0.5f, 0f, 0f), vertical, new Vector3(-0.5f, 1f, 0f), vertical);
 
             JointHandle joint = scenes.CreateJoint(door, door.Body, default, hinge);
 
@@ -1266,7 +1309,7 @@ namespace Fomoxa.Unity.Rapier.Tests
             CharacterMove2D core = scenes.MoveCharacter(mover, mover.Body2D.Core, new System.Numerics.Vector2(0.1f, 0f), (float)FrameSeconds, CharacterSettings2D.Default);
             NetworkCharacterMove2D move = scenes.MoveCharacter(mover, mover.Body2D, new Vector2(0.1f, 0f), (float)FrameSeconds, CharacterSettings2D.Default);
             NetworkCharacterMove2D filtered = scenes.MoveCharacter(mover, mover.Body2D, new Vector2(0.1f, 0f), (float)FrameSeconds, CharacterSettings2D.Default, QueryFilter.All);
-            JointHandle joint = scenes.CreateJoint(mover, mover.Body2D, default, NetworkJoints.Create2D(JointKind.Revolute, Vector2.zero, 0f, new Vector2(0f, 2f), 0f));
+            JointHandle joint = scenes.CreateJoint(mover, mover.Body2D, default, NetworkJoints.Revolute2D(Vector2.zero, 0f, new Vector2(0f, 2f), 0f));
             var firstCollider = new[] { 0 };
             EffectorDesc2D belt = EffectorDesc2D.Surface(2f, 0.5f, false, true, true).WithFrame(Vector2.zero, 0f);
             EffectorHandle effector = scenes.AddEffector(mover, mover.Body2D, firstCollider, belt);
@@ -1474,6 +1517,17 @@ namespace Fomoxa.Unity.Rapier.Tests
             return limb;
         }
 
+        private static void Weld2D(Transform parent, string name, Vector2 localPosition, Rigidbody2D root, JointBreakAction2D action)
+        {
+            Rigidbody2D bone = Bone2D(parent, name, localPosition);
+            bone.simulated = true;
+            bone.gameObject.AddComponent<JointBreakListener>();
+            var weld = bone.gameObject.AddComponent<FixedJoint2D>();
+            weld.connectedBody = root;
+            weld.breakForce = 0.5f;
+            weld.breakAction = action;
+        }
+
         private static Rigidbody2D Bone2D(Transform parent, string name, Vector2 localPosition)
         {
             var bone = new GameObject(name);
@@ -1643,5 +1697,17 @@ namespace Fomoxa.Unity.Rapier.Tests
                 unloaded();
             }
         }
+    }
+
+    [ExecuteAlways]
+    public sealed class JointBreakListener : MonoBehaviour
+    {
+        public List<float> Forces { get; } = new List<float>();
+
+        public List<string> Joints2D { get; } = new List<string>();
+
+        private void OnJointBreak(float breakForce) => Forces.Add(breakForce);
+
+        private void OnJointBreak2D(Joint2D joint) => Joints2D.Add(joint.name);
     }
 }

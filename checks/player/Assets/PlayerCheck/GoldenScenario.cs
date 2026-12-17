@@ -22,21 +22,29 @@ namespace Fomoxa.Rapier.PlayerCheck
         private const int CharacterSnapshotAt = 60;
         private const int CharacterLayer = 1;
         private const int SkippedLayer = 2;
+        private const int BreakSteps = 120;
+        private const int BreakSnapshotAt = 30;
         private const int EffectorSteps = 120;
         private const int EffectorSnapshotAt = 60;
         private const int EffectorRetuneAt = 70;
 
         private static readonly ColliderMaterial Material = new ColliderMaterial(0.6f, 0.1f, CombineRule.Average, CombineRule.Average);
         private static readonly Quaternion Turned = new Quaternion(0.6f, 0f, 0f, 0.8f);
+        private static readonly Vector3 LinkA = new Vector3(0.5f, 0f, 0f);
+        private static readonly Vector3 LinkB = new Vector3(-0.5f, 0f, 0f);
+        private static readonly Vector2 LinkA2D = new Vector2(0.5f, 0f);
+        private static readonly Vector2 LinkB2D = new Vector2(-0.5f, 0f);
 
         public static List<string> Run()
         {
             var lines = new List<string>();
             Run3D(lines);
             Joints3D(lines);
+            JointBreak3D(lines);
             Character3D(lines);
             Run2D(lines);
             Joints2D(lines);
+            JointBreak2D(lines);
             Character2D(lines);
             Effectors2D(lines);
             return lines;
@@ -240,13 +248,13 @@ namespace Fomoxa.Rapier.PlayerCheck
                 }
 
                 var alongZ = new Quaternion(0f, -0.70710677f, 0f, 0.70710677f);
-                JointDesc hinge = new JointDesc(JointKind.Revolute, new Vector3(-0.5f, 0f, 0f), alongZ, new Vector3(0f, 10f, 0f), alongZ)
-                    .WithLimit(new JointLimit(-1.2f, 1.2f))
-                    .WithMotor(VelocityMotor(0.5f));
+                JointDesc hinge = JointDesc.Revolute(new Vector3(-0.5f, 0f, 0f), alongZ, new Vector3(0f, 10f, 0f), alongZ)
+                    .WithLimit(JointAxis.AngularX, -1.2f, 1.2f)
+                    .WithMotor(JointAxis.AngularX, VelocityMotor(0.5f));
                 JointHandle hingeJoint = world.CreateJoint(links[0], default, hinge);
-                world.CreateJoint(links[0], links[1], Linked(JointKind.Spherical).WithLimit(new JointLimit(-0.3f, 0.3f)).WithSwingLimits(new JointLimit(-0.6f, 0.6f), new JointLimit(-0.6f, 0.6f)));
-                world.CreateJoint(links[1], links[2], Linked(JointKind.Prismatic).WithLimit(new JointLimit(-0.2f, 0.2f)).WithMotor(PositionMotor(0.1f)));
-                world.CreateJoint(links[2], links[3], Linked(JointKind.Fixed).WithSoftness(new JointSoftness(10f, 1f)));
+                world.CreateJoint(links[0], links[1], JointDesc.Spherical(LinkA, Quaternion.Identity, LinkB, Quaternion.Identity).WithLimit(JointAxis.AngularX, -0.3f, 0.3f).WithLimit(JointAxis.AngularY, -0.6f, 0.6f).WithLimit(JointAxis.AngularZ, -0.6f, 0.6f));
+                world.CreateJoint(links[1], links[2], JointDesc.Prismatic(LinkA, Quaternion.Identity, LinkB, Quaternion.Identity).WithLimit(JointAxis.LinearX, -0.2f, 0.2f).WithMotor(JointAxis.LinearX, PositionMotor(0.1f)));
+                world.CreateJoint(links[2], links[3], JointDesc.Fixed(LinkA, Quaternion.Identity, LinkB, Quaternion.Identity).WithSoftness(new JointSoftness(10f, 1f)));
                 JointHandle rope = world.CreateJoint(links[3], links[4], JointDesc.Rope(new Vector3(0.5f, 0f, 0f), new Vector3(-0.5f, 0f, 0f), 1.5f));
                 world.CreateJoint(links[4], links[5], JointDesc.Spring(new Vector3(0.5f, 0f, 0f), new Vector3(-0.5f, 0f, 0f), 1f, 30f, 2f));
 
@@ -262,7 +270,7 @@ namespace Fomoxa.Rapier.PlayerCheck
 
                     if (tick == JointRetuneAt)
                     {
-                        hinge = hinge.WithMotor(VelocityMotor(-1f));
+                        hinge = hinge.WithMotor(JointAxis.AngularX, VelocityMotor(-1f));
                         world.SetJoint(hingeJoint, hinge);
                     }
 
@@ -305,12 +313,12 @@ namespace Fomoxa.Rapier.PlayerCheck
                     links[index] = world.CreateBody(new BodyDesc2D(BodyKind.Dynamic, new[] { Collider(BodyShape2D.Box(new Vector2(0.4f, 0.1f))) }, new Vector2(0.5f + index, 10f), 0f, 1f, motion));
                 }
 
-                JointDesc2D hinge = new JointDesc2D(JointKind.Revolute, new Vector2(-0.5f, 0f), 0f, new Vector2(0f, 10f), 0f)
-                    .WithLimit(new JointLimit(-1.2f, 1.2f))
-                    .WithMotor(VelocityMotor(0.5f));
+                JointDesc2D hinge = JointDesc2D.Revolute(new Vector2(-0.5f, 0f), 0f, new Vector2(0f, 10f), 0f)
+                    .WithLimit(JointAxis2D.Angular, -1.2f, 1.2f)
+                    .WithMotor(JointAxis2D.Angular, VelocityMotor(0.5f));
                 JointHandle hingeJoint = world.CreateJoint(links[0], default, hinge);
-                world.CreateJoint(links[0], links[1], Linked2D(JointKind.Prismatic).WithLimit(new JointLimit(-0.2f, 0.2f)).WithMotor(PositionMotor(0.1f)));
-                world.CreateJoint(links[1], links[2], Linked2D(JointKind.Fixed).WithSoftness(new JointSoftness(10f, 1f)));
+                world.CreateJoint(links[0], links[1], JointDesc2D.Prismatic(LinkA2D, 0f, LinkB2D, 0f).WithLimit(JointAxis2D.LinearX, -0.2f, 0.2f).WithMotor(JointAxis2D.LinearX, PositionMotor(0.1f)));
+                world.CreateJoint(links[1], links[2], JointDesc2D.Fixed(LinkA2D, 0f, LinkB2D, 0f).WithSoftness(new JointSoftness(10f, 1f)));
                 JointHandle rope = world.CreateJoint(links[2], links[3], JointDesc2D.Rope(new Vector2(0.5f, 0f), new Vector2(-0.5f, 0f), 1.5f));
                 world.CreateJoint(links[3], links[4], JointDesc2D.Spring(new Vector2(0.5f, 0f), new Vector2(-0.5f, 0f), 1f, 30f, 2f));
 
@@ -326,7 +334,7 @@ namespace Fomoxa.Rapier.PlayerCheck
 
                     if (tick == JointRetuneAt)
                     {
-                        hinge = hinge.WithMotor(VelocityMotor(-1f));
+                        hinge = hinge.WithMotor(JointAxis2D.Angular, VelocityMotor(-1f));
                         world.SetJoint(hingeJoint, hinge);
                     }
 
@@ -558,9 +566,93 @@ namespace Fomoxa.Rapier.PlayerCheck
 
         private static ColliderDesc2D Placed(BodyShape2D shape, Vector2 position, int layer, bool isTrigger) => new ColliderDesc2D(shape, position, 0f, Material, layer, isTrigger);
 
-        private static JointDesc Linked(JointKind kind) => new JointDesc(kind, new Vector3(0.5f, 0f, 0f), Quaternion.Identity, new Vector3(-0.5f, 0f, 0f), Quaternion.Identity);
+        private static void JointBreak3D(List<string> lines)
+        {
+            using (var world = new RapierWorld(new Vector3(0f, -9.81f, 0f)))
+            {
+                var motion = new BodyMotion(BodyLocks.None, true, 0f, 0f);
+                BodyHandle body = world.CreateBody(new BodyDesc(BodyKind.Dynamic, new[] { Collider(BodyShape.Box(new Vector3(0.4f, 0.1f, 0.1f))) }, new Vector3(0.5f, 10f, 0f), Quaternion.Identity, 1f, motion));
+                JointDesc weld = JointDesc.Fixed(new Vector3(-0.5f, 0f, 0f), Quaternion.Identity, new Vector3(0f, 10f, 0f), Quaternion.Identity).WithBreak(40f, float.PositiveInfinity);
+                JointHandle joint = world.CreateJoint(body, default, weld);
+                int before = BreakSteps3D(world, body, joint, 1, BreakSnapshotAt);
+                PhysicsSnapshot saved = world.CreateSnapshot();
+                world.Save(saved);
+                int brokeAt = BreakSteps3D(world, body, joint, BreakSnapshotAt + 1, BreakSteps);
+                ulong atEnd = world.StateHash;
+                PhysicsSnapshot after = world.CreateSnapshot();
+                world.Save(after);
+                lines.Add($"3d joint break {before} {brokeAt} {atEnd:x16}");
+                world.Load(saved);
+                bool loadedBroken = world.IsBroken(joint);
+                int replayed = BreakSteps3D(world, body, joint, BreakSnapshotAt + 1, BreakSteps);
+                lines.Add($"3d joint break replay {Flag(replayed == brokeAt)} {Flag(world.StateHash == atEnd)}");
+                world.Load(after);
+                lines.Add($"3d joint break load {Flag(loadedBroken)} {Flag(world.IsBroken(joint))} {Flag(world.Contains(joint))}");
+            }
+        }
 
-        private static JointDesc2D Linked2D(JointKind kind) => new JointDesc2D(kind, new Vector2(0.5f, 0f), 0f, new Vector2(-0.5f, 0f), 0f);
+        private static void JointBreak2D(List<string> lines)
+        {
+            using (var world = new RapierWorld2D(new Vector2(0f, -9.81f)))
+            {
+                var motion = new BodyMotion2D(BodyLocks2D.None, 1f, 0f, 0f);
+                BodyHandle body = world.CreateBody(new BodyDesc2D(BodyKind.Dynamic, new[] { Collider(BodyShape2D.Box(new Vector2(0.4f, 0.1f))) }, new Vector2(0.5f, 10f), 0f, 1f, motion));
+                JointDesc2D weld = JointDesc2D.Fixed(new Vector2(-0.5f, 0f), 0f, new Vector2(0f, 10f), 0f).WithBreak(float.PositiveInfinity, 20f);
+                JointHandle joint = world.CreateJoint(body, default, weld);
+                int before = BreakSteps2D(world, body, joint, 1, BreakSnapshotAt);
+                PhysicsSnapshot saved = world.CreateSnapshot();
+                world.Save(saved);
+                int brokeAt = BreakSteps2D(world, body, joint, BreakSnapshotAt + 1, BreakSteps);
+                ulong atEnd = world.StateHash;
+                PhysicsSnapshot after = world.CreateSnapshot();
+                world.Save(after);
+                lines.Add($"2d joint break {before} {brokeAt} {atEnd:x16}");
+                world.Load(saved);
+                bool loadedBroken = world.IsBroken(joint);
+                int replayed = BreakSteps2D(world, body, joint, BreakSnapshotAt + 1, BreakSteps);
+                lines.Add($"2d joint break replay {Flag(replayed == brokeAt)} {Flag(world.StateHash == atEnd)}");
+                world.Load(after);
+                lines.Add($"2d joint break load {Flag(loadedBroken)} {Flag(world.IsBroken(joint))} {Flag(world.Contains(joint))}");
+            }
+        }
+
+        private static int BreakSteps3D(RapierWorld world, BodyHandle body, JointHandle joint, int first, int last)
+        {
+            var broken = new List<JointHandle>();
+            int brokeAt = 0;
+            for (int tick = first; tick <= last; tick++)
+            {
+                world.AddForce(body, new Vector3(0f, -tick * 0.5f, 0f));
+                world.Step(Seconds);
+                broken.Clear();
+                world.CollectBrokenJoints(broken);
+                if (broken.Count == 1 && broken[0].Equals(joint))
+                {
+                    brokeAt = tick;
+                }
+            }
+
+            return brokeAt;
+        }
+
+        private static int BreakSteps2D(RapierWorld2D world, BodyHandle body, JointHandle joint, int first, int last)
+        {
+            var broken = new List<JointHandle>();
+            int brokeAt = 0;
+            for (int tick = first; tick <= last; tick++)
+            {
+                world.AddForce(body, new Vector2(0f, -tick * 0.5f));
+                world.Step(Seconds);
+                broken.Clear();
+                world.CollectBrokenJoints(broken);
+                if (broken.Count == 1 && broken[0].Equals(joint))
+                {
+                    brokeAt = tick;
+                }
+            }
+
+            return brokeAt;
+        }
 
         private static JointMotorDesc VelocityMotor(float targetVelocity) => JointMotorDesc.Velocity(targetVelocity, 50f, 20f);
 

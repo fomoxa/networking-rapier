@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using Fomoxa.Networking.Simulation;
 using NUnit.Framework;
@@ -17,7 +18,7 @@ namespace Fomoxa.Networking.Rapier.Tests
             using (var world = new RapierWorld(Gravity))
             {
                 BodyHandle bar = world.CreateBody(Bar(new Vector3(1f, 5f, 0f)));
-                world.CreateJoint(bar, default, new JointDesc(JointKind.Revolute, new Vector3(-1f, 0f, 0f), AlongZ, new Vector3(0f, 5f, 0f), AlongZ));
+                world.CreateJoint(bar, default, JointDesc.Revolute(new Vector3(-1f, 0f, 0f), AlongZ, new Vector3(0f, 5f, 0f), AlongZ));
 
                 float lowest = float.MaxValue;
                 for (int tick = 0; tick < 90; tick++)
@@ -42,10 +43,10 @@ namespace Fomoxa.Networking.Rapier.Tests
             using (var world = new RapierWorld(Gravity))
             {
                 BodyHandle limited = world.CreateBody(Bar(new Vector3(1f, 5f, 0f)));
-                world.CreateJoint(limited, default, new JointDesc(JointKind.Revolute, new Vector3(-1f, 0f, 0f), AlongZ, new Vector3(0f, 5f, 0f), AlongZ).WithLimit(new JointLimit(-0.5f, 0.5f)));
+                world.CreateJoint(limited, default, JointDesc.Revolute(new Vector3(-1f, 0f, 0f), AlongZ, new Vector3(0f, 5f, 0f), AlongZ).WithLimit(JointAxis.AngularX, -0.5f, 0.5f));
                 BodyHandle slider = world.CreateBody(Bar(new Vector3(10f, 5f, 0f)));
                 Quaternion down = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, -MathF.PI / 2f);
-                world.CreateJoint(slider, default, new JointDesc(JointKind.Prismatic, Vector3.Zero, down, new Vector3(10f, 5f, 0f), down).WithLimit(new JointLimit(-0.25f, 0.25f)));
+                world.CreateJoint(slider, default, JointDesc.Prismatic(Vector3.Zero, down, new Vector3(10f, 5f, 0f), down).WithLimit(JointAxis.LinearX, -0.25f, 0.25f));
 
                 Run(world, 120);
 
@@ -58,7 +59,7 @@ namespace Fomoxa.Networking.Rapier.Tests
             using (var world = new RapierWorld(Vector3.Zero))
             {
                 BodyHandle wheel = world.CreateBody(Bar(new Vector3(0f, 0f, 0f)));
-                world.CreateJoint(wheel, default, new JointDesc(JointKind.Revolute, Vector3.Zero, AlongZ, Vector3.Zero, AlongZ).WithMotor(JointMotorDesc.Velocity(2f, 1000f, 1000f)));
+                world.CreateJoint(wheel, default, JointDesc.Revolute(Vector3.Zero, AlongZ, Vector3.Zero, AlongZ).WithMotor(JointAxis.AngularX, JointMotorDesc.Velocity(2f, 1000f, 1000f)));
 
                 Run(world, 30);
 
@@ -96,7 +97,7 @@ namespace Fomoxa.Networking.Rapier.Tests
                 world.AddStatic(new[] { new ColliderDesc(BodyShape.Box(new Vector3(20f, 0.5f, 20f)), new Vector3(0f, -0.5f, 0f), Quaternion.Identity, ColliderMaterial.Default, 0, false) });
                 BodyHandle left = world.CreateBody(Ball(new Vector3(-0.6f, 3f, 0f)));
                 BodyHandle right = world.CreateBody(Ball(new Vector3(0.6f, 4f, 0f)));
-                world.CreateJoint(left, right, new JointDesc(JointKind.Fixed, new Vector3(0.6f, 0.5f, 0f), Quaternion.Identity, new Vector3(-0.6f, -0.5f, 0f), Quaternion.Identity));
+                world.CreateJoint(left, right, JointDesc.Fixed(new Vector3(0.6f, 0.5f, 0f), Quaternion.Identity, new Vector3(-0.6f, -0.5f, 0f), Quaternion.Identity));
 
                 Run(world, 240);
 
@@ -139,13 +140,13 @@ namespace Fomoxa.Networking.Rapier.Tests
             using (var world = new RapierWorld(Vector3.Zero))
             {
                 BodyHandle wheel = world.CreateBody(Bar(Vector3.Zero));
-                var turning = new JointDesc(JointKind.Revolute, Vector3.Zero, AlongZ, Vector3.Zero, AlongZ).WithMotor(JointMotorDesc.Velocity(1f, 1000f, 1000f));
+                var turning = JointDesc.Revolute(Vector3.Zero, AlongZ, Vector3.Zero, AlongZ).WithMotor(JointAxis.AngularX, JointMotorDesc.Velocity(1f, 1000f, 1000f));
                 JointHandle hinge = world.CreateJoint(wheel, default, turning);
                 Run(world, 30);
                 PhysicsSnapshot saved = world.CreateSnapshot();
                 world.Save(saved);
 
-                world.SetJoint(hinge, turning.WithMotor(JointMotorDesc.Velocity(-3f, 1000f, 1000f)));
+                world.SetJoint(hinge, turning.WithMotor(JointAxis.AngularX, JointMotorDesc.Velocity(-3f, 1000f, 1000f)));
                 Run(world, 30);
                 float retuned = world.GetBody(wheel).AngularVelocity.Z;
                 world.Load(saved);
@@ -158,17 +159,115 @@ namespace Fomoxa.Networking.Rapier.Tests
         }
 
         [Test]
+        public void AJointOverItsBreakForceIsDisabledReportedOnceAndALoadedSnapshotJoinsItAgain()
+        {
+            using (var world = new RapierWorld(Gravity))
+            {
+                BodyHandle hanging = world.CreateBody(Ball(new Vector3(0f, 5f, 0f)));
+                BodyHandle held = world.CreateBody(Ball(new Vector3(5f, 5f, 0f)));
+                JointDesc weak = JointDesc.Fixed(Vector3.Zero, Quaternion.Identity, new Vector3(0f, 5f, 0f), Quaternion.Identity).WithBreak(1f, float.PositiveInfinity);
+                JointHandle snapping = world.CreateJoint(hanging, default, weak);
+                JointHandle holding = world.CreateJoint(held, default, JointDesc.Fixed(Vector3.Zero, Quaternion.Identity, new Vector3(5f, 5f, 0f), Quaternion.Identity).WithBreak(1000f, 1000f));
+                PhysicsSnapshot saved = world.CreateSnapshot();
+                world.Save(saved);
+                var broken = new List<JointHandle>();
+
+                world.Step(Tick);
+                world.CollectBrokenJoints(broken);
+                CollectionAssert.AreEqual(new[] { snapping }, broken);
+                world.SetJoint(snapping, weak.WithBreak(1000f, 1000f));
+                Run(world, 60);
+                world.CollectBrokenJoints(broken);
+
+                CollectionAssert.AreEqual(new[] { snapping }, broken);
+                Assert.IsTrue(world.Contains(snapping));
+                Assert.IsTrue(world.IsBroken(snapping));
+                Assert.IsFalse(world.IsBroken(holding));
+                Assert.Less(world.GetBody(hanging).Position.Y, 3f);
+                Assert.AreEqual(5f, world.GetBody(held).Position.Y, 0.01f);
+
+                world.Load(saved);
+                Assert.IsFalse(world.IsBroken(snapping));
+                world.Step(Tick);
+                broken.Clear();
+                world.CollectBrokenJoints(broken);
+                CollectionAssert.AreEqual(new[] { snapping }, broken);
+                Assert.IsFalse(world.IsBroken(default));
+                Assert.Throws<ArgumentNullException>(() => world.CollectBrokenJoints(null));
+            }
+        }
+
+        [Test]
+        public void AReportOnlyJointIsReportedEveryStepOverItsThresholdAndKeepsHolding()
+        {
+            using (var world = new RapierWorld(Gravity))
+            {
+                BodyHandle hanging = world.CreateBody(Ball(new Vector3(0f, 5f, 0f)));
+                JointDesc reporting = JointDesc.Fixed(Vector3.Zero, Quaternion.Identity, new Vector3(0f, 5f, 0f), Quaternion.Identity).WithBreakReport(5f, float.PositiveInfinity);
+                JointHandle joint = world.CreateJoint(hanging, default, reporting);
+                var broken = new List<JointHandle>();
+
+                for (int tick = 0; tick < 30; tick++)
+                {
+                    world.Step(Tick);
+                    world.CollectBrokenJoints(broken);
+                }
+
+                Assert.AreEqual(30, broken.Count);
+                Assert.IsTrue(broken.TrueForAll(reported => reported.Equals(joint)));
+                Assert.IsFalse(world.IsBroken(joint));
+                Assert.AreEqual(5f, world.GetBody(hanging).Position.Y, 0.01f);
+                Assert.IsTrue(reporting.BreakReportsOnly);
+                Assert.IsFalse(reporting.WithBreak(5f, 5f).BreakReportsOnly);
+                Assert.IsFalse(JointDesc.Fixed(Vector3.Zero, Quaternion.Identity, Vector3.Zero, Quaternion.Identity).BreakReportsOnly);
+                Assert.Throws<ArgumentOutOfRangeException>(() => reporting.WithBreakReport(-1f, 1f));
+            }
+        }
+
+        [Test]
+        public void TheBreakForceIsTheHoldingForceAndTheBreakTorqueIsTakenAboutTheAnchor()
+        {
+            using (var world = new RapierWorld(Gravity))
+            {
+                BodyHandle light = world.CreateBody(Ball(new Vector3(0f, 5f, 0f)));
+                BodyHandle heavy = world.CreateBody(Ball(new Vector3(5f, 5f, 0f)));
+                BodyHandle twisted = world.CreateBody(Ball(new Vector3(11f, 5f, 0f)));
+                BodyHandle level = world.CreateBody(Ball(new Vector3(21f, 5f, 0f)));
+                BodyHandle hung = world.CreateBody(Ball(new Vector3(30f, 5f, 0f)));
+                JointHandle holds = world.CreateJoint(light, default, JointDesc.Fixed(Vector3.Zero, Quaternion.Identity, new Vector3(0f, 5f, 0f), Quaternion.Identity).WithBreak(11f, float.PositiveInfinity));
+                JointHandle snaps = world.CreateJoint(heavy, default, JointDesc.Fixed(Vector3.Zero, Quaternion.Identity, new Vector3(5f, 5f, 0f), Quaternion.Identity).WithBreak(8.5f, float.PositiveInfinity));
+                JointHandle bends = world.CreateJoint(twisted, default, JointDesc.Fixed(new Vector3(-1f, 0f, 0f), Quaternion.Identity, new Vector3(10f, 5f, 0f), Quaternion.Identity).WithBreak(float.PositiveInfinity, 8.5f));
+                JointHandle stiff = world.CreateJoint(level, default, JointDesc.Fixed(new Vector3(-1f, 0f, 0f), Quaternion.Identity, new Vector3(20f, 5f, 0f), Quaternion.Identity).WithBreak(float.PositiveInfinity, 11f));
+                JointHandle rope = world.CreateJoint(hung, default, JointDesc.Rope(Vector3.Zero, new Vector3(30f, 6f, 0f), 1f).WithBreak(8.5f, float.PositiveInfinity));
+
+                Run(world, 60);
+
+                Assert.IsFalse(world.IsBroken(holds));
+                Assert.IsTrue(world.IsBroken(snaps));
+                Assert.IsTrue(world.IsBroken(bends));
+                Assert.IsFalse(world.IsBroken(stiff));
+                Assert.IsTrue(world.IsBroken(rope));
+            }
+        }
+
+        [Test]
         public void AJointNeedsTwoDifferentBodiesOfTheWorldAndAValidDescription()
         {
             using (var world = new RapierWorld(Gravity))
             {
                 BodyHandle ball = world.CreateBody(Ball(Vector3.Zero));
-                var hinge = new JointDesc(JointKind.Revolute, Vector3.Zero, Quaternion.Identity, Vector3.Zero, Quaternion.Identity);
+                var hinge = JointDesc.Revolute(Vector3.Zero, Quaternion.Identity, Vector3.Zero, Quaternion.Identity);
 
                 Assert.Throws<ArgumentException>(() => world.CreateJoint(default, ball, hinge));
                 Assert.Throws<ArgumentException>(() => world.CreateJoint(ball, ball, hinge));
                 Assert.Throws<ArgumentException>(() => world.CreateJoint(ball, new BodyHandle(99), hinge));
-                Assert.Throws<ArgumentException>(() => world.CreateJoint(ball, default, JointDesc.Rope(Vector3.Zero, Vector3.Zero, 0f)));
+                Assert.Throws<ArgumentOutOfRangeException>(() => JointDesc.Rope(Vector3.Zero, Vector3.Zero, 0f));
+                Assert.Throws<ArgumentOutOfRangeException>(() => JointDesc.Spring(Vector3.Zero, Vector3.Zero, -1f, 1f, 1f));
+                Assert.Throws<ArgumentOutOfRangeException>(() => hinge.WithAxis((JointAxis)6, JointMotion.Free));
+                Assert.Throws<ArgumentOutOfRangeException>(() => hinge.WithAxis(JointAxis.LinearX, (JointMotion)3));
+                Assert.Throws<ArgumentOutOfRangeException>(() => hinge.WithBreak(-1f, 1f));
+                Assert.Throws<ArgumentOutOfRangeException>(() => hinge.WithBreak(1f, float.NaN));
+                Assert.Throws<ArgumentException>(() => hinge.WithLimit(JointAxis.AngularX, 1f, -1f));
                 Assert.Throws<ArgumentException>(() => world.SetJoint(new JointHandle(7), hinge));
                 Assert.Throws<ArgumentException>(() => new JointLimit(1f, -1f));
                 Assert.IsFalse(world.Contains(default(JointHandle)));

@@ -1,3 +1,4 @@
+using System;
 using Fomoxa.Networking.Rapier;
 using Fomoxa.Networking.Simulation;
 using NUnit.Framework;
@@ -57,25 +58,25 @@ namespace Fomoxa.Unity.Rapier.Tests
         public void JointDescriptionsFromUnityTypesMatchTheCoreConstructors()
         {
             Quaternion frame = Quaternion.AngleAxis(90f, Vector3.forward);
-            JointDesc hinge = NetworkJoints.Create(JointKind.Revolute, new Vector3(-0.5f, 0f, 0f), frame, new Vector3(1f, 2f, 3f), Quaternion.identity);
-            JointDesc rope = NetworkJoints.Rope(new Vector3(0.5f, 0f, 0f), new Vector3(-0.5f, 0f, 0f), 1.5f);
-            JointDesc spring = NetworkJoints.Spring(new Vector3(0.5f, 0f, 0f), new Vector3(-0.5f, 0f, 0f), 1f, 30f, 2f);
-            JointDesc2D hinge2D = NetworkJoints.Create2D(JointKind.Revolute, new Vector2(-0.5f, 0f), 0.25f, new Vector2(0f, 10f), 0f);
-            JointDesc2D rope2D = NetworkJoints.Rope2D(new Vector2(0.5f, 0f), new Vector2(-0.5f, 0f), 1.5f);
-            JointDesc2D spring2D = NetworkJoints.Spring2D(new Vector2(0.5f, 0f), new Vector2(-0.5f, 0f), 1f, 30f, 2f);
+            var anchorA = new System.Numerics.Vector3(-0.5f, 0f, 0f);
+            var frameA = new System.Numerics.Quaternion(frame.x, frame.y, frame.z, frame.w);
+            var anchorB = new System.Numerics.Vector3(1f, 2f, 3f);
+            var a2 = new System.Numerics.Vector2(-0.5f, 0f);
+            var b2 = new System.Numerics.Vector2(0f, 10f);
 
-            Assert.AreEqual(JointKind.Revolute, hinge.Kind);
-            Assert.AreEqual(new System.Numerics.Vector3(-0.5f, 0f, 0f), hinge.AnchorA);
-            Assert.AreEqual(new System.Numerics.Quaternion(frame.x, frame.y, frame.z, frame.w), hinge.FrameA);
-            Assert.AreEqual(new System.Numerics.Vector3(1f, 2f, 3f), hinge.AnchorB);
-            Assert.AreEqual(System.Numerics.Quaternion.Identity, hinge.FrameB);
-            AssertSame(JointDesc.Rope(new System.Numerics.Vector3(0.5f, 0f, 0f), new System.Numerics.Vector3(-0.5f, 0f, 0f), 1.5f), rope);
-            AssertSame(JointDesc.Spring(new System.Numerics.Vector3(0.5f, 0f, 0f), new System.Numerics.Vector3(-0.5f, 0f, 0f), 1f, 30f, 2f), spring);
-            Assert.AreEqual(new System.Numerics.Vector2(-0.5f, 0f), hinge2D.AnchorA);
-            Assert.AreEqual(0.25f, hinge2D.FrameA);
-            Assert.AreEqual(new System.Numerics.Vector2(0f, 10f), hinge2D.AnchorB);
-            AssertSame(JointDesc2D.Rope(new System.Numerics.Vector2(0.5f, 0f), new System.Numerics.Vector2(-0.5f, 0f), 1.5f), rope2D);
-            AssertSame(JointDesc2D.Spring(new System.Numerics.Vector2(0.5f, 0f), new System.Numerics.Vector2(-0.5f, 0f), 1f, 30f, 2f), spring2D);
+            AssertSame(new JointDesc(anchorA, frameA, anchorB, System.Numerics.Quaternion.Identity), NetworkJoints.Create(new Vector3(-0.5f, 0f, 0f), frame, new Vector3(1f, 2f, 3f), Quaternion.identity));
+            AssertSame(JointDesc.Fixed(anchorA, frameA, anchorB, System.Numerics.Quaternion.Identity), NetworkJoints.Fixed(new Vector3(-0.5f, 0f, 0f), frame, new Vector3(1f, 2f, 3f), Quaternion.identity));
+            AssertSame(JointDesc.Revolute(anchorA, frameA, anchorB, System.Numerics.Quaternion.Identity), NetworkJoints.Revolute(new Vector3(-0.5f, 0f, 0f), frame, new Vector3(1f, 2f, 3f), Quaternion.identity));
+            AssertSame(JointDesc.Prismatic(anchorA, frameA, anchorB, System.Numerics.Quaternion.Identity), NetworkJoints.Prismatic(new Vector3(-0.5f, 0f, 0f), frame, new Vector3(1f, 2f, 3f), Quaternion.identity));
+            AssertSame(JointDesc.Spherical(anchorA, frameA, anchorB, System.Numerics.Quaternion.Identity), NetworkJoints.Spherical(new Vector3(-0.5f, 0f, 0f), frame, new Vector3(1f, 2f, 3f), Quaternion.identity));
+            AssertSame(JointDesc.Rope(new System.Numerics.Vector3(0.5f, 0f, 0f), anchorA, 1.5f), NetworkJoints.Rope(new Vector3(0.5f, 0f, 0f), new Vector3(-0.5f, 0f, 0f), 1.5f));
+            AssertSame(JointDesc.Spring(new System.Numerics.Vector3(0.5f, 0f, 0f), anchorA, 1f, 30f, 2f), NetworkJoints.Spring(new Vector3(0.5f, 0f, 0f), new Vector3(-0.5f, 0f, 0f), 1f, 30f, 2f));
+            AssertSame(new JointDesc2D(a2, 0.25f, b2, 0f), NetworkJoints.Create2D(new Vector2(-0.5f, 0f), 0.25f, new Vector2(0f, 10f), 0f));
+            AssertSame(JointDesc2D.Fixed(a2, 0.25f, b2, 0f), NetworkJoints.Fixed2D(new Vector2(-0.5f, 0f), 0.25f, new Vector2(0f, 10f), 0f));
+            AssertSame(JointDesc2D.Revolute(a2, 0.25f, b2, 0f), NetworkJoints.Revolute2D(new Vector2(-0.5f, 0f), 0.25f, new Vector2(0f, 10f), 0f));
+            AssertSame(JointDesc2D.Prismatic(a2, 0.25f, b2, 0f), NetworkJoints.Prismatic2D(new Vector2(-0.5f, 0f), 0.25f, new Vector2(0f, 10f), 0f));
+            AssertSame(JointDesc2D.Rope(new System.Numerics.Vector2(0.5f, 0f), a2, 1.5f), NetworkJoints.Rope2D(new Vector2(0.5f, 0f), new Vector2(-0.5f, 0f), 1.5f));
+            AssertSame(JointDesc2D.Spring(new System.Numerics.Vector2(0.5f, 0f), a2, 1f, 30f, 2f), NetworkJoints.Spring2D(new Vector2(0.5f, 0f), new Vector2(-0.5f, 0f), 1f, 30f, 2f));
         }
 
         [Test]
@@ -90,22 +91,32 @@ namespace Fomoxa.Unity.Rapier.Tests
 
         private static void AssertSame(in JointDesc expected, in JointDesc actual)
         {
-            Assert.AreEqual(expected.Kind, actual.Kind);
             Assert.AreEqual(expected.AnchorA, actual.AnchorA);
+            Assert.AreEqual(expected.FrameA, actual.FrameA);
             Assert.AreEqual(expected.AnchorB, actual.AnchorB);
-            Assert.AreEqual(expected.Length, actual.Length);
-            Assert.AreEqual(expected.Stiffness, actual.Stiffness);
-            Assert.AreEqual(expected.Damping, actual.Damping);
+            Assert.AreEqual(expected.FrameB, actual.FrameB);
+            Assert.AreEqual(expected.CoupledLinearAxes, actual.CoupledLinearAxes);
+            foreach (JointAxis axis in Enum.GetValues(typeof(JointAxis)))
+            {
+                Assert.AreEqual(expected.MotionOf(axis), actual.MotionOf(axis), axis.ToString());
+                Assert.AreEqual(expected.LimitOf(axis), actual.LimitOf(axis), axis.ToString());
+                Assert.AreEqual(expected.MotorOf(axis), actual.MotorOf(axis), axis.ToString());
+            }
         }
 
         private static void AssertSame(in JointDesc2D expected, in JointDesc2D actual)
         {
-            Assert.AreEqual(expected.Kind, actual.Kind);
             Assert.AreEqual(expected.AnchorA, actual.AnchorA);
+            Assert.AreEqual(expected.FrameA, actual.FrameA);
             Assert.AreEqual(expected.AnchorB, actual.AnchorB);
-            Assert.AreEqual(expected.Length, actual.Length);
-            Assert.AreEqual(expected.Stiffness, actual.Stiffness);
-            Assert.AreEqual(expected.Damping, actual.Damping);
+            Assert.AreEqual(expected.FrameB, actual.FrameB);
+            Assert.AreEqual(expected.CoupledLinearAxes, actual.CoupledLinearAxes);
+            foreach (JointAxis2D axis in Enum.GetValues(typeof(JointAxis2D)))
+            {
+                Assert.AreEqual(expected.MotionOf(axis), actual.MotionOf(axis), axis.ToString());
+                Assert.AreEqual(expected.LimitOf(axis), actual.LimitOf(axis), axis.ToString());
+                Assert.AreEqual(expected.MotorOf(axis), actual.MotorOf(axis), axis.ToString());
+            }
         }
     }
 }

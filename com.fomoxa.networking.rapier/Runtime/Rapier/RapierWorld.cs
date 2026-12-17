@@ -12,6 +12,7 @@ namespace Fomoxa.Networking.Rapier
         private IntPtr world;
         private uint[] overlapped = new uint[64];
         private uint[] moved = new uint[64];
+        private uint[] brokenJoints = new uint[8];
         private RapierNative.ColliderRef[] touched = new RapierNative.ColliderRef[16];
         private RapierNative.ContactPoint[] contactPoints = new RapierNative.ContactPoint[16];
         private readonly float[] bounds = new float[6];
@@ -72,7 +73,13 @@ namespace Fomoxa.Networking.Rapier
 
         public void RemoveStatic(StaticGroup group) => RapierNative.fr_world_remove_static(world, (uint)group.Id);
 
-        public void Step(float seconds) => RapierNative.fr_world_step(world, seconds);
+        internal Action<IPhysicsSimulation> Stepped { get; set; }
+
+        public void Step(float seconds)
+        {
+            RapierNative.fr_world_step(world, seconds);
+            Stepped?.Invoke(this);
+        }
 
         public PhysicsSnapshot CreateSnapshot() => new RapierSnapshot();
 
@@ -124,7 +131,7 @@ namespace Fomoxa.Networking.Rapier
             uint id = RapierNative.fr_joint_create(world, Id(a), Id(b), RapierNative.Joint.Of(desc));
             if (id == 0)
             {
-                throw new ArgumentException("Rapier refused the joint (body a missing, b missing or equal to a, an unknown kind, a rope without a positive length, or a disposed world)", nameof(desc));
+                throw new ArgumentException("Rapier refused the joint (body a missing, b missing or equal to a, or a disposed world)", nameof(desc));
             }
 
             return new JointHandle((int)id);
@@ -133,6 +140,28 @@ namespace Fomoxa.Networking.Rapier
         public bool RemoveJoint(JointHandle joint) => joint.IsValid && RapierNative.fr_joint_remove(world, (uint)joint.Value);
 
         public bool Contains(JointHandle joint) => joint.IsValid && RapierNative.fr_joint_contains(world, (uint)joint.Value);
+
+        public bool IsBroken(JointHandle joint) => joint.IsValid && RapierNative.fr_joint_is_broken(world, (uint)joint.Value);
+
+        public void CollectBrokenJoints(List<JointHandle> into)
+        {
+            if (into == null)
+            {
+                throw new ArgumentNullException(nameof(into));
+            }
+
+            uint count = RapierNative.fr_joint_broken(world, brokenJoints, (uint)brokenJoints.Length);
+            if (count > brokenJoints.Length)
+            {
+                brokenJoints = new uint[count];
+                count = RapierNative.fr_joint_broken(world, brokenJoints, (uint)brokenJoints.Length);
+            }
+
+            for (int index = 0; index < (int)count; index++)
+            {
+                into.Add(new JointHandle((int)brokenJoints[index]));
+            }
+        }
 
         public void SetJoint(JointHandle joint, in JointDesc desc)
         {

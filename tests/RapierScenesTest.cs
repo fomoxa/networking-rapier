@@ -278,6 +278,25 @@ namespace Fomoxa.Networking.Rapier.Tests
         }
 
         [Test]
+        public void ABrokenJointIsReportedWithTheEntityThatOwnsIt()
+        {
+            using (var scenes = new RapierScenes())
+            {
+                StandaloneEntity entity = Entity();
+                PhysicsBody ball = scenes.AddBody(entity, ArenaScene, Ball(new Vector3(0f, 5f, 0f)));
+                PhysicsBody2D disc = scenes.AddBody2D(entity, ArenaScene, new BodyDesc2D(BodyKind.Dynamic, new[] { new ColliderDesc2D(BodyShape2D.Circle(0.5f), Vector2.Zero, 0f, ColliderMaterial.Default, 0, false) }, new Vector2(4f, 5f), 0f, 1f));
+                var reports = new List<(INetworkEntity Owner, JointHandle Joint)>();
+                scenes.JointBroken += (owner, joint) => reports.Add((owner, joint));
+                JointHandle snapping = scenes.CreateJoint(entity, ball, default, JointDesc.Fixed(Vector3.Zero, Quaternion.Identity, new Vector3(0f, 5f, 0f), Quaternion.Identity).WithBreak(1f, float.PositiveInfinity));
+                JointHandle snapping2D = scenes.CreateJoint(entity, disc, default, JointDesc2D.Fixed(Vector2.Zero, 0f, new Vector2(4f, 5f), 0f).WithBreak(1f, float.PositiveInfinity));
+
+                Run(scenes, 3);
+
+                CollectionAssert.AreEquivalent(new[] { ((INetworkEntity)entity, snapping), ((INetworkEntity)entity, snapping2D) }, reports);
+            }
+        }
+
+        [Test]
         public void AnEntityMovesItsOwnCharacterBodyOnly()
         {
             using (var scenes = new RapierScenes())

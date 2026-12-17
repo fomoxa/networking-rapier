@@ -1,12 +1,54 @@
 using System.Collections.Generic;
 using Fomoxa.Networking.Rapier;
 using UnityEngine;
+using NumericsQuaternion = System.Numerics.Quaternion;
+using NumericsVector3 = System.Numerics.Vector3;
 
 namespace Fomoxa.Unity.Rapier
 {
     internal static class RapierJoints
     {
+        private delegate JointDesc Shape(NumericsVector3 anchorA, NumericsQuaternion frameA, NumericsVector3 anchorB, NumericsQuaternion frameB);
+
+        private delegate JointDesc2D Shape2D(System.Numerics.Vector2 anchorA, float frameA, System.Numerics.Vector2 anchorB, float frameB);
+
         public static bool TryDescribe(Joint joint, Transform connected, List<string> ignored, out JointDesc desc)
+        {
+            if (!TryDescribeShape(joint, connected, ignored, out desc))
+            {
+                return false;
+            }
+
+            if (Breaks(joint))
+            {
+                desc = desc.WithBreak(joint.breakForce, joint.breakTorque);
+            }
+
+            return true;
+        }
+
+        public static bool TryDescribe2D(Joint2D joint, Transform connected, List<string> ignored, out JointDesc2D desc)
+        {
+            if (!TryDescribeShape2D(joint, connected, ignored, out desc))
+            {
+                return false;
+            }
+
+            if (Breaks(joint))
+            {
+                desc = joint.breakAction == JointBreakAction2D.CallbackOnly ? desc.WithBreakReport(joint.breakForce, joint.breakTorque) : desc.WithBreak(joint.breakForce, joint.breakTorque);
+            }
+
+            return true;
+        }
+
+        public static bool Breaks(Joint joint) => !float.IsPositiveInfinity(joint.breakForce) || !float.IsPositiveInfinity(joint.breakTorque);
+
+        public static bool Breaks(Joint2D joint) =>
+            joint.breakAction != JointBreakAction2D.Ignore
+            && (!float.IsPositiveInfinity(joint.breakForce) || !float.IsPositiveInfinity(joint.breakTorque));
+
+        private static bool TryDescribeShape(Joint joint, Transform connected, List<string> ignored, out JointDesc desc)
         {
             Transform self = joint.transform;
             Vector3 anchor = self.TransformPoint(joint.anchor);
@@ -16,22 +58,26 @@ namespace Fomoxa.Unity.Rapier
             switch (joint)
             {
                 case CharacterJoint character:
-                    desc = Describe(JointKind.Spherical, self, connected, anchor, connectedAnchor, Frame(self.TransformDirection(character.axis), self.TransformDirection(character.swingAxis)), joint.enableCollision)
-                        .WithLimit(Radians(character.lowTwistLimit.limit, character.highTwistLimit.limit))
-                        .WithSwingLimits(Radians(-character.swing1Limit.limit, character.swing1Limit.limit), Radians(-character.swing2Limit.limit, character.swing2Limit.limit));
+                    desc = Describe(JointDesc.Spherical, self, connected, anchor, connectedAnchor, Frame(self.TransformDirection(character.axis), self.TransformDirection(character.swingAxis)), joint.enableCollision)
+                        .WithLimit(JointAxis.AngularX, Mathf.Min(character.lowTwistLimit.limit, character.highTwistLimit.limit) * Mathf.Deg2Rad, Mathf.Max(character.lowTwistLimit.limit, character.highTwistLimit.limit) * Mathf.Deg2Rad)
+                        .WithLimit(JointAxis.AngularY, -Mathf.Abs(character.swing1Limit.limit) * Mathf.Deg2Rad, Mathf.Abs(character.swing1Limit.limit) * Mathf.Deg2Rad)
+                        .WithLimit(JointAxis.AngularZ, -Mathf.Abs(character.swing2Limit.limit) * Mathf.Deg2Rad, Mathf.Abs(character.swing2Limit.limit) * Mathf.Deg2Rad);
                     IgnoredOfCharacter(character, ignored);
                     return true;
+                case ConfigurableJoint configurable:
+                    desc = Configurable(configurable, self, connected, anchor, connectedAnchor, ignored);
+                    return true;
                 case HingeJoint hinge:
-                    desc = Describe(JointKind.Revolute, self, connected, anchor, connectedAnchor, frame, joint.enableCollision);
+                    desc = Describe(JointDesc.Revolute, self, connected, anchor, connectedAnchor, frame, joint.enableCollision);
                     if (hinge.useLimits)
                     {
-                        desc = desc.WithLimit(Radians(-hinge.limits.max, -hinge.limits.min));
+                        desc = desc.WithLimit(JointAxis.AngularX, Mathf.Min(-hinge.limits.max, -hinge.limits.min) * Mathf.Deg2Rad, Mathf.Max(-hinge.limits.max, -hinge.limits.min) * Mathf.Deg2Rad);
                         IgnoredOfLimits(hinge.limits, ignored);
                     }
 
                     if (hinge.useMotor)
                     {
-                        desc = desc.WithMotor(JointMotorDesc.Velocity(-hinge.motor.targetVelocity * Mathf.Deg2Rad, float.MaxValue, hinge.motor.force));
+                        desc = desc.WithMotor(JointAxis.AngularX, JointMotorDesc.Velocity(-hinge.motor.targetVelocity * Mathf.Deg2Rad, float.MaxValue, hinge.motor.force));
                         if (hinge.motor.freeSpin)
                         {
                             ignored.Add("motor.freeSpin");
@@ -45,7 +91,7 @@ namespace Fomoxa.Unity.Rapier
                     else if (hinge.useSpring)
                     {
                         JointSpring spring = hinge.spring;
-                        desc = desc.WithMotor(JointMotorDesc.Position(-spring.targetPosition * Mathf.Deg2Rad, spring.spring, spring.damper, float.MaxValue));
+                        desc = desc.WithMotor(JointAxis.AngularX, JointMotorDesc.Position(-spring.targetPosition * Mathf.Deg2Rad, spring.spring, spring.damper, float.MaxValue));
                     }
 
                     return true;
@@ -59,7 +105,7 @@ namespace Fomoxa.Unity.Rapier
 
                     return true;
                 case FixedJoint _:
-                    desc = Describe(JointKind.Fixed, self, connected, anchor, connectedAnchor, self.rotation, joint.enableCollision);
+                    desc = Describe(JointDesc.Fixed, self, connected, anchor, connectedAnchor, self.rotation, joint.enableCollision);
                     return true;
                 default:
                     desc = default;
@@ -67,7 +113,7 @@ namespace Fomoxa.Unity.Rapier
             }
         }
 
-        public static bool TryDescribe2D(Joint2D joint, Transform connected, List<string> ignored, out JointDesc2D desc)
+        private static bool TryDescribeShape2D(Joint2D joint, Transform connected, List<string> ignored, out JointDesc2D desc)
         {
             Transform self = joint.transform;
             var anchored = joint as AnchoredJoint2D;
@@ -79,7 +125,7 @@ namespace Fomoxa.Unity.Rapier
             switch (joint)
             {
                 case FixedJoint2D weld:
-                    desc = Describe2D(JointKind.Fixed, self, connected, anchor, connectedAnchor, angle, joint.enableCollision);
+                    desc = Describe2D(JointDesc2D.Fixed, self, connected, anchor, connectedAnchor, angle, joint.enableCollision);
                     if (weld.frequency > 0f)
                     {
                         desc = desc.WithSoftness(new JointSoftness(weld.frequency, weld.dampingRatio));
@@ -87,28 +133,28 @@ namespace Fomoxa.Unity.Rapier
 
                     return true;
                 case HingeJoint2D hinge:
-                    desc = Describe2D(JointKind.Revolute, self, connected, anchor, connectedAnchor, angle, joint.enableCollision);
+                    desc = Describe2D(JointDesc2D.Revolute, self, connected, anchor, connectedAnchor, angle, joint.enableCollision);
                     if (hinge.useLimits)
                     {
-                        desc = desc.WithLimit(Radians(hinge.limits.min, hinge.limits.max));
+                        desc = desc.WithLimit(JointAxis2D.Angular, Mathf.Min(hinge.limits.min, hinge.limits.max) * Mathf.Deg2Rad, Mathf.Max(hinge.limits.min, hinge.limits.max) * Mathf.Deg2Rad);
                     }
 
                     if (hinge.useMotor)
                     {
-                        desc = desc.WithMotor(JointMotorDesc.Velocity(hinge.motor.motorSpeed * Mathf.Deg2Rad, float.MaxValue, hinge.motor.maxMotorTorque));
+                        desc = desc.WithMotor(JointAxis2D.Angular, JointMotorDesc.Velocity(hinge.motor.motorSpeed * Mathf.Deg2Rad, float.MaxValue, hinge.motor.maxMotorTorque));
                     }
 
                     return true;
                 case SliderJoint2D slider:
-                    desc = Describe2D(JointKind.Prismatic, self, connected, anchor, connectedAnchor, angle + (slider.angle * Mathf.Deg2Rad), joint.enableCollision);
+                    desc = Describe2D(JointDesc2D.Prismatic, self, connected, anchor, connectedAnchor, angle + (slider.angle * Mathf.Deg2Rad), joint.enableCollision);
                     if (slider.useLimits)
                     {
-                        desc = desc.WithLimit(new JointLimit(slider.limits.min, slider.limits.max));
+                        desc = desc.WithLimit(JointAxis2D.LinearX, slider.limits.min, slider.limits.max);
                     }
 
                     if (slider.useMotor)
                     {
-                        desc = desc.WithMotor(JointMotorDesc.Velocity(slider.motor.motorSpeed, float.MaxValue, slider.motor.maxMotorTorque));
+                        desc = desc.WithMotor(JointAxis2D.LinearX, JointMotorDesc.Velocity(slider.motor.motorSpeed, float.MaxValue, slider.motor.maxMotorTorque));
                     }
 
                     return true;
@@ -122,7 +168,7 @@ namespace Fomoxa.Unity.Rapier
                     }
                     else
                     {
-                        desc = JointDesc2D.Rope(Local2D(self, anchor), Local2D(connected, connectedAnchor), distance).WithLimit(new JointLimit(distance, distance));
+                        desc = JointDesc2D.Rope(Local2D(self, anchor), Local2D(connected, connectedAnchor), distance).WithLimit(JointAxis2D.LinearX, distance, distance);
                     }
 
                     desc = desc.WithContacts(joint.enableCollision);
@@ -132,7 +178,7 @@ namespace Fomoxa.Unity.Rapier
                     desc = JointDesc2D.Rope(Local2D(self, anchor), Local2D(connected, connectedAnchor), length).WithContacts(joint.enableCollision);
                     if (!rope.maxDistanceOnly)
                     {
-                        desc = desc.WithLimit(new JointLimit(length, length));
+                        desc = desc.WithLimit(JointAxis2D.LinearX, length, length);
                     }
 
                     return true;
@@ -142,17 +188,108 @@ namespace Fomoxa.Unity.Rapier
             }
         }
 
-        public static bool Breaks(Joint joint) => !float.IsPositiveInfinity(joint.breakForce) || !float.IsPositiveInfinity(joint.breakTorque);
-
-        public static bool Breaks(Joint2D joint) => !float.IsPositiveInfinity(joint.breakForce) || !float.IsPositiveInfinity(joint.breakTorque);
-
-        private static JointDesc Describe(JointKind kind, Transform self, Transform connected, Vector3 anchor, Vector3 connectedAnchor, Quaternion frame, bool contacts) =>
-            new JointDesc(kind, Local(self, anchor), (Quaternion.Inverse(self.rotation) * frame).ToNumerics(), Local(connected, connectedAnchor), (Quaternion.Inverse(RotationOf(connected)) * frame).ToNumerics())
+        private static JointDesc Describe(Shape shape, Transform self, Transform connected, Vector3 anchor, Vector3 connectedAnchor, Quaternion frame, bool contacts) =>
+            shape(Local(self, anchor), (Quaternion.Inverse(self.rotation) * frame).ToNumerics(), Local(connected, connectedAnchor), (Quaternion.Inverse(RotationOf(connected)) * frame).ToNumerics())
                 .WithContacts(contacts);
 
-        private static JointDesc2D Describe2D(JointKind kind, Transform self, Transform connected, Vector2 anchor, Vector2 connectedAnchor, float frame, bool contacts) =>
-            new JointDesc2D(kind, Local2D(self, anchor), frame - Angle(self), Local2D(connected, connectedAnchor), frame - (connected != null ? Angle(connected) : 0f))
+        private static JointDesc2D Describe2D(Shape2D shape, Transform self, Transform connected, Vector2 anchor, Vector2 connectedAnchor, float frame, bool contacts) =>
+            shape(Local2D(self, anchor), frame - Angle(self), Local2D(connected, connectedAnchor), frame - (connected != null ? Angle(connected) : 0f))
                 .WithContacts(contacts);
+
+        private static JointDesc Configurable(ConfigurableJoint joint, Transform self, Transform connected, Vector3 anchor, Vector3 connectedAnchor, List<string> ignored)
+        {
+            Quaternion frame = Frame(self.TransformDirection(joint.axis), self.TransformDirection(joint.secondaryAxis));
+            JointDesc desc = Describe((a, fa, b, fb) => new JointDesc(a, fa, b, fb), self, connected, anchor, connectedAnchor, frame, joint.enableCollision);
+            ConfigurableJointMotion[] linear = { joint.xMotion, joint.yMotion, joint.zMotion };
+            JointAxis[] linearAxes = { JointAxis.LinearX, JointAxis.LinearY, JointAxis.LinearZ };
+            float radius = joint.linearLimit.limit;
+            int limitedCount = 0;
+            for (int index = 0; index < linear.Length; index++)
+            {
+                limitedCount += linear[index] == ConfigurableJointMotion.Limited ? 1 : 0;
+            }
+
+            bool coupled = limitedCount >= 2;
+            for (int index = 0; index < linear.Length; index++)
+            {
+                desc = linear[index] == ConfigurableJointMotion.Limited
+                    ? desc.WithLimit(linearAxes[index], coupled ? 0f : -radius, radius)
+                    : desc.WithAxis(linearAxes[index], Motion(linear[index]));
+            }
+
+            if (coupled)
+            {
+                desc = desc.WithCoupledLinearAxes(true).WithLimit(JointAxis.LinearX, 0f, radius);
+                if (limitedCount == 2)
+                {
+                    ignored.Add("the cylinder of two limited linear axes (Rapier limits a sphere of radius linearLimit)");
+                }
+            }
+
+            desc = joint.angularXMotion == ConfigurableJointMotion.Limited
+                ? desc.WithLimit(JointAxis.AngularX, Mathf.Min(joint.lowAngularXLimit.limit, joint.highAngularXLimit.limit) * Mathf.Deg2Rad, Mathf.Max(joint.lowAngularXLimit.limit, joint.highAngularXLimit.limit) * Mathf.Deg2Rad)
+                : desc.WithAxis(JointAxis.AngularX, Motion(joint.angularXMotion));
+            desc = joint.angularYMotion == ConfigurableJointMotion.Limited
+                ? desc.WithLimit(JointAxis.AngularY, -Mathf.Abs(joint.angularYLimit.limit) * Mathf.Deg2Rad, Mathf.Abs(joint.angularYLimit.limit) * Mathf.Deg2Rad)
+                : desc.WithAxis(JointAxis.AngularY, Motion(joint.angularYMotion));
+            desc = joint.angularZMotion == ConfigurableJointMotion.Limited
+                ? desc.WithLimit(JointAxis.AngularZ, -Mathf.Abs(joint.angularZLimit.limit) * Mathf.Deg2Rad, Mathf.Abs(joint.angularZLimit.limit) * Mathf.Deg2Rad)
+                : desc.WithAxis(JointAxis.AngularZ, Motion(joint.angularZMotion));
+
+            JointDrive[] linearDrives = { joint.xDrive, joint.yDrive, joint.zDrive };
+            for (int index = 0; index < linearDrives.Length; index++)
+            {
+                if (!Drives(linearDrives[index]))
+                {
+                    continue;
+                }
+
+                if (coupled)
+                {
+                    ignored.Add("linear drives with two or three limited linear axes");
+                    break;
+                }
+
+                desc = desc.WithMotor(linearAxes[index], Motor(linearDrives[index], joint.targetPosition[index], joint.targetVelocity[index]));
+            }
+
+            if (joint.rotationDriveMode == RotationDriveMode.Slerp)
+            {
+                ignored.Add("rotationDriveMode Slerp");
+            }
+            else
+            {
+                Vector3 target = Euler(joint.targetRotation);
+                if (Drives(joint.angularXDrive))
+                {
+                    desc = desc.WithMotor(JointAxis.AngularX, Motor(joint.angularXDrive, target.x, -joint.targetAngularVelocity.x));
+                }
+
+                if (Drives(joint.angularYZDrive))
+                {
+                    desc = desc
+                        .WithMotor(JointAxis.AngularY, Motor(joint.angularYZDrive, target.y, -joint.targetAngularVelocity.y))
+                        .WithMotor(JointAxis.AngularZ, Motor(joint.angularYZDrive, target.z, -joint.targetAngularVelocity.z));
+                }
+            }
+
+            IgnoredOfConfigurable(joint, ignored);
+            return desc;
+        }
+
+        private static JointMotion Motion(ConfigurableJointMotion motion) =>
+            motion == ConfigurableJointMotion.Locked ? JointMotion.Locked : motion == ConfigurableJointMotion.Limited ? JointMotion.Limited : JointMotion.Free;
+
+        private static bool Drives(JointDrive drive) => drive.positionSpring > 0f || drive.positionDamper > 0f;
+
+        private static JointMotorDesc Motor(JointDrive drive, float targetPosition, float targetVelocity) =>
+            new JointMotorDesc(targetPosition, targetVelocity, drive.positionSpring, drive.positionDamper, drive.maximumForce);
+
+        private static Vector3 Euler(Quaternion rotation)
+        {
+            Vector3 degrees = rotation.eulerAngles;
+            return new Vector3(Mathf.DeltaAngle(0f, degrees.x), Mathf.DeltaAngle(0f, degrees.y), Mathf.DeltaAngle(0f, degrees.z)) * Mathf.Deg2Rad;
+        }
 
         private static Vector3 ConnectedAnchor(Joint joint, Transform connected, Vector3 anchor)
         {
@@ -198,8 +335,6 @@ namespace Fomoxa.Unity.Rapier
 
         private static float Angle(Transform body) => body.eulerAngles.z * Mathf.Deg2Rad;
 
-        private static JointLimit Radians(float min, float max) => new JointLimit(Mathf.Min(min, max) * Mathf.Deg2Rad, Mathf.Max(min, max) * Mathf.Deg2Rad);
-
         private static float ReducedMass(Transform self, Transform connected)
         {
             float own = self.TryGetComponent(out Rigidbody2D body) ? body.mass : 1f;
@@ -236,6 +371,36 @@ namespace Fomoxa.Unity.Rapier
                 ignored.Add("limits.bounciness");
             }
         }
+
+        private static void IgnoredOfConfigurable(ConfigurableJoint joint, List<string> ignored)
+        {
+            if (joint.configuredInWorldSpace)
+            {
+                ignored.Add("configuredInWorldSpace");
+            }
+
+            if (joint.swapBodies)
+            {
+                ignored.Add("swapBodies");
+            }
+
+            if (joint.projectionMode != JointProjectionMode.None)
+            {
+                ignored.Add("projectionMode");
+            }
+
+            if (Soft(joint.linearLimitSpring) || Soft(joint.angularXLimitSpring) || Soft(joint.angularYZLimitSpring))
+            {
+                ignored.Add("limit springs");
+            }
+
+            if (joint.linearLimit.bounciness != 0f || joint.lowAngularXLimit.bounciness != 0f || joint.highAngularXLimit.bounciness != 0f || joint.angularYLimit.bounciness != 0f || joint.angularZLimit.bounciness != 0f)
+            {
+                ignored.Add("limit bounciness");
+            }
+        }
+
+        private static bool Soft(SoftJointLimitSpring spring) => spring.spring != 0f || spring.damper != 0f;
 
         private static void IgnoredOfCharacter(CharacterJoint joint, List<string> ignored)
         {

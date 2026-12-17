@@ -11,6 +11,10 @@ namespace Fomoxa.Unity.Rapier
     {
         private const float RelativeTolerance = 1e-5f;
 
+        private static readonly JointAxis[] Axes = (JointAxis[])Enum.GetValues(typeof(JointAxis));
+
+        private static readonly JointAxis2D[] Axes2D = (JointAxis2D[])Enum.GetValues(typeof(JointAxis2D));
+
         public static IReadOnlyList<string> Compare(GameObject prefab, IReadOnlyList<PrefabJoint> joints)
         {
             Check(prefab, joints);
@@ -58,7 +62,6 @@ namespace Fomoxa.Unity.Rapier
                 bool atRest = Value(lines, path + ".AutoConfigure", actual.AutoConfigure, expected.AutoConfigure) && actual.AutoConfigure;
                 JointDesc a = actual.Desc;
                 JointDesc e = expected.Desc;
-                Value(lines, path + ".Kind", a.Kind, e.Kind);
                 Numbers(lines, path + ".AnchorA", Of(a.AnchorA), Of(e.AnchorA));
                 Numbers(lines, path + ".FrameA", Of(a.FrameA), Of(e.FrameA));
                 if (!atRest)
@@ -67,10 +70,12 @@ namespace Fomoxa.Unity.Rapier
                     Numbers(lines, path + ".FrameB", Of(a.FrameB), Of(e.FrameB));
                 }
 
-                Limit(lines, path + ".Limit", a.Limit, e.Limit);
-                Limit(lines, path + ".SwingLimitY", a.SwingLimitY, e.SwingLimitY);
-                Limit(lines, path + ".SwingLimitZ", a.SwingLimitZ, e.SwingLimitZ);
-                Common(lines, path, a.Motor, e.Motor, (a.Length, a.Stiffness, a.Damping), (e.Length, e.Stiffness, e.Damping), a.Softness, e.Softness, a.ContactsEnabled, e.ContactsEnabled);
+                foreach (JointAxis axis in Axes)
+                {
+                    Axis(lines, $"{path}.{axis}", a.MotionOf(axis), e.MotionOf(axis), a.LimitOf(axis), e.LimitOf(axis), a.MotorOf(axis), e.MotorOf(axis));
+                }
+
+                Common(lines, path, (a.CoupledLinearAxes, a.Softness, a.ContactsEnabled, a.BreakForce, a.BreakTorque, a.BreakReportsOnly), (e.CoupledLinearAxes, e.Softness, e.ContactsEnabled, e.BreakForce, e.BreakTorque, e.BreakReportsOnly));
             }
 
             return lines;
@@ -123,7 +128,6 @@ namespace Fomoxa.Unity.Rapier
                 bool atRest = Value(lines, path + ".AutoConfigure", actual.AutoConfigure, expected.AutoConfigure) && actual.AutoConfigure;
                 JointDesc2D a = actual.Desc;
                 JointDesc2D e = expected.Desc;
-                Value(lines, path + ".Kind", a.Kind, e.Kind);
                 Numbers(lines, path + ".AnchorA", new[] { a.AnchorA.X, a.AnchorA.Y }, new[] { e.AnchorA.X, e.AnchorA.Y });
                 Numbers(lines, path + ".FrameA", new[] { a.FrameA }, new[] { e.FrameA });
                 if (!atRest)
@@ -132,8 +136,12 @@ namespace Fomoxa.Unity.Rapier
                     Numbers(lines, path + ".FrameB", new[] { a.FrameB }, new[] { e.FrameB });
                 }
 
-                Limit(lines, path + ".Limit", a.Limit, e.Limit);
-                Common(lines, path, a.Motor, e.Motor, (a.Length, a.Stiffness, a.Damping), (e.Length, e.Stiffness, e.Damping), a.Softness, e.Softness, a.ContactsEnabled, e.ContactsEnabled);
+                foreach (JointAxis2D axis in Axes2D)
+                {
+                    Axis(lines, $"{path}.{axis}", a.MotionOf(axis), e.MotionOf(axis), a.LimitOf(axis), e.LimitOf(axis), a.MotorOf(axis), e.MotorOf(axis));
+                }
+
+                Common(lines, path, (a.CoupledLinearAxes, a.Softness, a.ContactsEnabled, a.BreakForce, a.BreakTorque, a.BreakReportsOnly), (e.CoupledLinearAxes, e.Softness, e.ContactsEnabled, e.BreakForce, e.BreakTorque, e.BreakReportsOnly));
             }
 
             return lines;
@@ -219,23 +227,26 @@ namespace Fomoxa.Unity.Rapier
             return true;
         }
 
-        private static void Common(List<string> lines, string path, JointMotorDesc actual, JointMotorDesc expected, (float Length, float Stiffness, float Damping) a, (float Length, float Stiffness, float Damping) e, JointSoftness softness, JointSoftness expectedSoftness, bool contacts, bool expectedContacts)
+        private static void Axis(List<string> lines, string path, JointMotion motion, JointMotion expectedMotion, JointLimit limit, JointLimit expectedLimit, JointMotorDesc motor, JointMotorDesc expectedMotor)
         {
-            Value(lines, path + ".Motor.IsEnabled", actual.IsEnabled, expected.IsEnabled);
-            Numbers(lines, path + ".Motor", new[] { actual.TargetPosition, actual.TargetVelocity, actual.Stiffness, actual.Damping, actual.MaxForce }, new[] { expected.TargetPosition, expected.TargetVelocity, expected.Stiffness, expected.Damping, expected.MaxForce });
-            Numbers(lines, path + ".Length", new[] { a.Length }, new[] { e.Length });
-            Numbers(lines, path + ".Stiffness", new[] { a.Stiffness }, new[] { e.Stiffness });
-            Numbers(lines, path + ".Damping", new[] { a.Damping }, new[] { e.Damping });
-            Numbers(lines, path + ".Softness", new[] { softness.Frequency, softness.DampingRatio }, new[] { expectedSoftness.Frequency, expectedSoftness.DampingRatio });
-            Value(lines, path + ".ContactsEnabled", contacts, expectedContacts);
+            if (Value(lines, path + ".Motion", motion, expectedMotion) && motion == JointMotion.Limited)
+            {
+                Numbers(lines, path + ".Limit", new[] { limit.Min, limit.Max }, new[] { expectedLimit.Min, expectedLimit.Max });
+            }
+
+            if (Value(lines, path + ".Motor.IsEnabled", motor.IsEnabled, expectedMotor.IsEnabled) && motor.IsEnabled)
+            {
+                Numbers(lines, path + ".Motor", new[] { motor.TargetPosition, motor.TargetVelocity, motor.Stiffness, motor.Damping, motor.MaxForce }, new[] { expectedMotor.TargetPosition, expectedMotor.TargetVelocity, expectedMotor.Stiffness, expectedMotor.Damping, expectedMotor.MaxForce });
+            }
         }
 
-        private static void Limit(List<string> lines, string path, JointLimit actual, JointLimit expected)
+        private static void Common(List<string> lines, string path, (bool Coupled, JointSoftness Softness, bool Contacts, float BreakForce, float BreakTorque, bool ReportsOnly) actual, (bool Coupled, JointSoftness Softness, bool Contacts, float BreakForce, float BreakTorque, bool ReportsOnly) expected)
         {
-            if (Value(lines, path + ".IsEnabled", actual.IsEnabled, expected.IsEnabled) && actual.IsEnabled)
-            {
-                Numbers(lines, path, new[] { actual.Min, actual.Max }, new[] { expected.Min, expected.Max });
-            }
+            Value(lines, path + ".CoupledLinearAxes", actual.Coupled, expected.Coupled);
+            Numbers(lines, path + ".Softness", new[] { actual.Softness.Frequency, actual.Softness.DampingRatio }, new[] { expected.Softness.Frequency, expected.Softness.DampingRatio });
+            Value(lines, path + ".ContactsEnabled", actual.Contacts, expected.Contacts);
+            Numbers(lines, path + ".Break", new[] { actual.BreakForce, actual.BreakTorque }, new[] { expected.BreakForce, expected.BreakTorque });
+            Value(lines, path + ".BreakReportsOnly", actual.ReportsOnly, expected.ReportsOnly);
         }
 
         private static float[] Of(System.Numerics.Vector3 value) => new[] { value.X, value.Y, value.Z };
@@ -257,12 +268,22 @@ namespace Fomoxa.Unity.Rapier
         {
             for (int index = 0; index < actual.Length; index++)
             {
-                if (Math.Abs(actual[index] - expected[index]) > RelativeTolerance * Math.Max(1f, Math.Max(Math.Abs(actual[index]), Math.Abs(expected[index]))))
+                if (Differs(actual[index], expected[index]))
                 {
                     lines.Add($"{path}: prefab {Format(actual)}, description {Format(expected)}");
                     return;
                 }
             }
+        }
+
+        private static bool Differs(float actual, float expected)
+        {
+            if (float.IsInfinity(actual) || float.IsInfinity(expected))
+            {
+                return actual != expected;
+            }
+
+            return Math.Abs(actual - expected) > RelativeTolerance * Math.Max(1f, Math.Max(Math.Abs(actual), Math.Abs(expected)));
         }
 
         private static string Format(float[] values)

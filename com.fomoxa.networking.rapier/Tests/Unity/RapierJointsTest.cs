@@ -175,13 +175,235 @@ namespace Fomoxa.Unity.Rapier.Tests
 
             Assert.IsTrue(RapierJoints.TryDescribe(hinge, null, ignored, out JointDesc desc));
             CollectionAssert.AreEqual(new[] { "massScale", "useSpring with useMotor" }, ignored);
-            Assert.IsTrue(desc.Motor.IsEnabled);
+            Assert.IsTrue(desc.MotorOf(JointAxis.AngularX).IsEnabled);
             Assert.IsTrue(RapierJoints.Breaks(hinge));
+            Assert.AreEqual(100f, desc.BreakForce);
+            Assert.AreEqual(float.PositiveInfinity, desc.BreakTorque);
             ignored.Clear();
-            Assert.IsTrue(RapierJoints.TryDescribe(spring, null, ignored, out _));
+            Assert.IsTrue(RapierJoints.TryDescribe(spring, null, ignored, out JointDesc springDesc));
             CollectionAssert.AreEqual(new[] { "minDistance" }, ignored);
             Assert.IsFalse(RapierJoints.Breaks(spring));
-            Assert.IsFalse(RapierJoints.TryDescribe(configurable, null, ignored, out _));
+            Assert.AreEqual(float.PositiveInfinity, springDesc.BreakForce);
+            ignored.Clear();
+            Assert.IsTrue(RapierJoints.TryDescribe(configurable, null, ignored, out JointDesc free));
+            CollectionAssert.IsEmpty(ignored);
+            foreach (JointAxis axis in Enum.GetValues(typeof(JointAxis)))
+            {
+                Assert.AreEqual(JointMotion.Free, free.MotionOf(axis));
+            }
+
+            configurable.xMotion = ConfigurableJointMotion.Limited;
+            configurable.yMotion = ConfigurableJointMotion.Limited;
+            configurable.zMotion = ConfigurableJointMotion.Locked;
+            configurable.linearLimit = new SoftJointLimit { limit = 0.5f, bounciness = 0.1f };
+            configurable.xDrive = new JointDrive { positionSpring = 10f, maximumForce = 1f };
+            configurable.rotationDriveMode = RotationDriveMode.Slerp;
+            configurable.swapBodies = true;
+            configurable.configuredInWorldSpace = true;
+            configurable.projectionMode = JointProjectionMode.PositionAndRotation;
+            configurable.angularXLimitSpring = new SoftJointLimitSpring { spring = 5f };
+            Assert.IsTrue(RapierJoints.TryDescribe(configurable, null, ignored, out JointDesc cylinder));
+            CollectionAssert.AreEqual(
+                new[]
+                {
+                    "the cylinder of two limited linear axes (Rapier limits a sphere of radius linearLimit)",
+                    "linear drives with two or three limited linear axes",
+                    "rotationDriveMode Slerp",
+                    "configuredInWorldSpace",
+                    "swapBodies",
+                    "projectionMode",
+                    "limit springs",
+                    "limit bounciness",
+                },
+                ignored);
+            Assert.IsTrue(cylinder.CoupledLinearAxes);
+            Assert.AreEqual(new JointLimit(0f, 0.5f), cylinder.LimitOf(JointAxis.LinearX));
+            Assert.IsFalse(cylinder.MotorOf(JointAxis.LinearX).IsEnabled);
+        }
+
+        [Test]
+        public void WeldsBreakAtTheSameForceAndTorqueAsInPhysX()
+        {
+            GameObject[] bars =
+            {
+                Weld(new Vector3(0f, 5f, 0f), 8.5f, float.PositiveInfinity),
+                Weld(new Vector3(5f, 5f, 0f), 11f, float.PositiveInfinity),
+                Weld(new Vector3(10f, 5f, 0f), float.PositiveInfinity, 8.5f),
+                Weld(new Vector3(15f, 5f, 0f), float.PositiveInfinity, 11f),
+            };
+
+            using (RapierWorld world = Mirror(out Dictionary<Rigidbody, BodyHandle> bodies))
+            {
+                Run(world, 30);
+
+                var report = new List<string>();
+                foreach (GameObject bar in bars)
+                {
+                    report.Add($"{bar.name}: PhysX {bar.transform.position.y:F2}, Rapier {world.GetBody(bodies[bar.GetComponent<Rigidbody>()]).Position.Y:F2}");
+                }
+
+                string text = string.Join("; ", report);
+                bool[] expected = { true, false, true, false };
+                for (int index = 0; index < bars.Length; index++)
+                {
+                    Assert.AreEqual(expected[index], bars[index].transform.position.y < 4.5f, text);
+                    Assert.AreEqual(expected[index], world.GetBody(bodies[bars[index].GetComponent<Rigidbody>()]).Position.Y < 4.5f, text);
+                }
+            }
+        }
+
+        [Test]
+        public void Welds2DBreakAtTheSameForceAndTorqueAsInBox2D()
+        {
+            GameObject[] bars =
+            {
+                Weld2D(new Vector2(0f, 5f), 8.5f, float.PositiveInfinity),
+                Weld2D(new Vector2(5f, 5f), 11f, float.PositiveInfinity),
+                Weld2D(new Vector2(10f, 5f), float.PositiveInfinity, 8.5f),
+                Weld2D(new Vector2(15f, 5f), float.PositiveInfinity, 11f),
+            };
+
+            using (RapierWorld2D world = Mirror2D(out Dictionary<Rigidbody2D, BodyHandle> bodies))
+            {
+                Run2D(world, 30);
+
+                var report = new List<string>();
+                foreach (GameObject bar in bars)
+                {
+                    report.Add($"{bar.name}: Box2D {bar.transform.position.y:F2}, Rapier {world.GetBody(bodies[bar.GetComponent<Rigidbody2D>()]).Position.Y:F2}");
+                }
+
+                string text = string.Join("; ", report);
+                bool[] expected = { true, false, true, false };
+                for (int index = 0; index < bars.Length; index++)
+                {
+                    Assert.AreEqual(expected[index], bars[index].transform.position.y < 4.5f, text);
+                    Assert.AreEqual(expected[index], world.GetBody(bodies[bars[index].GetComponent<Rigidbody2D>()]).Position.Y < 4.5f, text);
+                }
+            }
+        }
+
+        [Test]
+        public void ConfigurableAngularLimitsAndDrivesTurnTheSameWayAsPhysX()
+        {
+            ConfigurableJoint limited = Configurable(new Vector3(0f, 5f, 0f), true, Vector3.forward, Vector3.up);
+            limited.angularXMotion = ConfigurableJointMotion.Limited;
+            limited.lowAngularXLimit = new SoftJointLimit { limit = -40f };
+            limited.highAngularXLimit = new SoftJointLimit { limit = 10f };
+            ConfigurableJoint swung = Configurable(new Vector3(10f, 5f, 0f), true, Vector3.right, Vector3.forward);
+            swung.angularYMotion = ConfigurableJointMotion.Limited;
+            swung.angularYLimit = new SoftJointLimit { limit = 20f };
+            ConfigurableJoint twisted = Configurable(new Vector3(20f, 5f, 0f), true, Vector3.right, Vector3.up);
+            twisted.angularZMotion = ConfigurableJointMotion.Limited;
+            twisted.angularZLimit = new SoftJointLimit { limit = 25f };
+            ConfigurableJoint sprung = Configurable(new Vector3(30f, 5f, 0f), false, Vector3.forward, Vector3.up);
+            sprung.angularXMotion = ConfigurableJointMotion.Free;
+            sprung.angularXDrive = new JointDrive { positionSpring = 50f, positionDamper = 5f, maximumForce = float.MaxValue };
+            sprung.targetRotation = Quaternion.Euler(30f, 0f, 0f);
+            ConfigurableJoint spun = Configurable(new Vector3(40f, 5f, 0f), false, Vector3.forward, Vector3.up);
+            spun.angularXMotion = ConfigurableJointMotion.Free;
+            spun.angularXDrive = new JointDrive { positionDamper = 100f, maximumForce = float.MaxValue };
+            spun.targetAngularVelocity = new Vector3(2f, 0f, 0f);
+            ConfigurableJoint yawed = Configurable(new Vector3(50f, 5f, 0f), false, Vector3.right, Vector3.forward);
+            yawed.angularYMotion = ConfigurableJointMotion.Free;
+            yawed.angularYZDrive = new JointDrive { positionSpring = 50f, positionDamper = 5f, maximumForce = float.MaxValue };
+            yawed.targetRotation = Quaternion.Euler(0f, 30f, 0f);
+            ConfigurableJoint rolled = Configurable(new Vector3(60f, 5f, 0f), false, Vector3.right, Vector3.up);
+            rolled.angularZMotion = ConfigurableJointMotion.Free;
+            rolled.angularYZDrive = new JointDrive { positionSpring = 50f, positionDamper = 5f, maximumForce = float.MaxValue };
+            rolled.targetRotation = Quaternion.Euler(0f, 0f, 30f);
+            ConfigurableJoint spunY = Configurable(new Vector3(70f, 5f, 0f), false, Vector3.right, Vector3.forward);
+            spunY.angularYMotion = ConfigurableJointMotion.Free;
+            spunY.angularYZDrive = new JointDrive { positionDamper = 100f, maximumForce = float.MaxValue };
+            spunY.targetAngularVelocity = new Vector3(0f, 2f, 0f);
+            ConfigurableJoint spunZ = Configurable(new Vector3(80f, 5f, 0f), false, Vector3.right, Vector3.up);
+            spunZ.angularZMotion = ConfigurableJointMotion.Free;
+            spunZ.angularYZDrive = new JointDrive { positionDamper = 100f, maximumForce = float.MaxValue };
+            spunZ.targetAngularVelocity = new Vector3(0f, 0f, 2f);
+
+            using (RapierWorld world = Mirror(out Dictionary<Rigidbody, BodyHandle> bodies))
+            {
+                Run(world, 300);
+
+                ConfigurableJoint[] turned = { limited, swung, twisted, sprung, yawed, rolled };
+                var physX = new float[turned.Length];
+                var rapier = new float[turned.Length];
+                var report = new List<string>();
+                for (int index = 0; index < turned.Length; index++)
+                {
+                    physX[index] = Mathf.DeltaAngle(0f, turned[index].transform.eulerAngles.z);
+                    rapier[index] = Mathf.DeltaAngle(0f, world.GetBody(bodies[turned[index].GetComponent<Rigidbody>()]).Rotation.ToUnity().eulerAngles.z);
+                    report.Add($"{turned[index].name}: PhysX {physX[index]:F1}, Rapier {rapier[index]:F1}");
+                }
+
+                ConfigurableJoint[] spinning = { spun, spunY, spunZ };
+                var physXSpin = new float[spinning.Length];
+                var rapierSpin = new float[spinning.Length];
+                for (int index = 0; index < spinning.Length; index++)
+                {
+                    physXSpin[index] = spinning[index].GetComponent<Rigidbody>().angularVelocity.z;
+                    rapierSpin[index] = world.GetBody(bodies[spinning[index].GetComponent<Rigidbody>()]).AngularVelocity.Z;
+                    report.Add($"{spinning[index].name} spin: PhysX {physXSpin[index]:F3}, Rapier {rapierSpin[index]:F3}");
+                }
+
+                string text = string.Join("; ", report);
+                for (int index = 0; index < turned.Length; index++)
+                {
+                    Assert.Greater(Mathf.Abs(physX[index]), 5f, text);
+                    Assert.AreEqual(0f, Mathf.DeltaAngle(physX[index], rapier[index]), 3f, text);
+                }
+
+                for (int index = 0; index < spinning.Length; index++)
+                {
+                    Assert.Greater(Mathf.Abs(physXSpin[index]), 0.5f, text);
+                    Assert.AreEqual(physXSpin[index], rapierSpin[index], 0.05f, text);
+                }
+            }
+        }
+
+        [Test]
+        public void ConfigurableLinearLimitsAndDrivesMoveTheSameWayAsPhysX()
+        {
+            ConfigurableJoint single = Configurable(new Vector3(0f, 5f, 0f), true, Vector3.up, Vector3.right);
+            single.xMotion = ConfigurableJointMotion.Limited;
+            single.linearLimit = new SoftJointLimit { limit = 0.5f };
+            ConfigurableJoint sphere = Configurable(new Vector3(10f, 5f, 0f), true, Vector3.up, Vector3.right);
+            sphere.xMotion = ConfigurableJointMotion.Limited;
+            sphere.yMotion = ConfigurableJointMotion.Limited;
+            sphere.zMotion = ConfigurableJointMotion.Limited;
+            sphere.linearLimit = new SoftJointLimit { limit = 0.5f };
+            ConfigurableJoint driven = Configurable(new Vector3(20f, 5f, 0f), false, Vector3.up, Vector3.right);
+            driven.xMotion = ConfigurableJointMotion.Free;
+            driven.xDrive = new JointDrive { positionSpring = 100f, positionDamper = 20f, maximumForce = float.MaxValue };
+            driven.targetPosition = new Vector3(0.5f, 0f, 0f);
+            ConfigurableJoint pushed = Configurable(new Vector3(30f, 5f, 0f), false, Vector3.up, Vector3.right);
+            pushed.xMotion = ConfigurableJointMotion.Free;
+            pushed.xDrive = new JointDrive { positionDamper = 50f, maximumForce = float.MaxValue };
+            pushed.targetVelocity = new Vector3(1f, 0f, 0f);
+
+            using (RapierWorld world = Mirror(out Dictionary<Rigidbody, BodyHandle> bodies))
+            {
+                Run(world, 300);
+
+                var report = new List<string>();
+                foreach (ConfigurableJoint joint in new[] { single, sphere, driven })
+                {
+                    report.Add($"{joint.name}: PhysX {joint.transform.position.y:F3}, Rapier {world.GetBody(bodies[joint.GetComponent<Rigidbody>()]).Position.Y:F3}");
+                }
+
+                report.Add($"push: PhysX {pushed.GetComponent<Rigidbody>().linearVelocity.y:F3}, Rapier {world.GetBody(bodies[pushed.GetComponent<Rigidbody>()]).Velocity.Y:F3}");
+                string text = string.Join("; ", report);
+                Assert.AreEqual(4.5f, single.transform.position.y, 0.02f, text);
+                Assert.AreEqual(4.5f, sphere.transform.position.y, 0.02f, text);
+                Assert.Greater(Mathf.Abs(driven.transform.position.y - 5f), 0.2f, text);
+                Assert.Greater(Mathf.Abs(pushed.GetComponent<Rigidbody>().linearVelocity.y), 0.5f, text);
+                foreach (ConfigurableJoint joint in new[] { single, sphere, driven })
+                {
+                    Assert.AreEqual(joint.transform.position.y, world.GetBody(bodies[joint.GetComponent<Rigidbody>()]).Position.Y, 0.02f, text);
+                }
+
+                Assert.AreEqual(pushed.GetComponent<Rigidbody>().linearVelocity.y, world.GetBody(bodies[pushed.GetComponent<Rigidbody>()]).Velocity.Y, 0.05f, text);
+            }
         }
 
         private HingeJoint Hinge(Vector3 pivot, bool gravity)
@@ -191,6 +413,46 @@ namespace Fomoxa.Unity.Rapier.Tests
             hinge.anchor = new Vector3(-1f, 0f, 0f);
             hinge.axis = Vector3.forward;
             return hinge;
+        }
+
+        private GameObject Weld(Vector3 pivot, float breakForce, float breakTorque)
+        {
+            GameObject bar = Bar(pivot + new Vector3(1f, 0f, 0f), true);
+            bar.name = $"Weld at {pivot.x}";
+            var weld = bar.AddComponent<FixedJoint>();
+            weld.anchor = new Vector3(-1f, 0f, 0f);
+            weld.breakForce = breakForce;
+            weld.breakTorque = breakTorque;
+            return bar;
+        }
+
+        private GameObject Weld2D(Vector2 pivot, float breakForce, float breakTorque)
+        {
+            GameObject bar = Bar2D(pivot + new Vector2(1f, 0f), 1f);
+            bar.name = $"Weld2D at {pivot.x}";
+            var weld = bar.AddComponent<FixedJoint2D>();
+            weld.anchor = new Vector2(-1f, 0f);
+            weld.breakForce = breakForce;
+            weld.breakTorque = breakTorque;
+            weld.breakAction = JointBreakAction2D.Disable;
+            return bar;
+        }
+
+        private ConfigurableJoint Configurable(Vector3 pivot, bool gravity, Vector3 axis, Vector3 secondaryAxis)
+        {
+            GameObject bar = Bar(pivot + new Vector3(1f, 0f, 0f), gravity);
+            bar.name = $"Configurable at {pivot.x}";
+            var joint = bar.AddComponent<ConfigurableJoint>();
+            joint.anchor = new Vector3(-1f, 0f, 0f);
+            joint.axis = axis;
+            joint.secondaryAxis = secondaryAxis;
+            joint.xMotion = ConfigurableJointMotion.Locked;
+            joint.yMotion = ConfigurableJointMotion.Locked;
+            joint.zMotion = ConfigurableJointMotion.Locked;
+            joint.angularXMotion = ConfigurableJointMotion.Locked;
+            joint.angularYMotion = ConfigurableJointMotion.Locked;
+            joint.angularZMotion = ConfigurableJointMotion.Locked;
+            return joint;
         }
 
         private static void Spring(GameObject body, Vector3 connectedAnchor, float maxDistance)

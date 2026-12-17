@@ -35,6 +35,7 @@ namespace Fomoxa.Unity.Rapier
         private readonly List<Joint> partJoints = new List<Joint>();
         private readonly List<Joint2D> partJoints2D = new List<Joint2D>();
         private readonly List<string> ignored = new List<string>();
+        private readonly List<(NetworkObject Owner, JointHandle Handle, Component Joint)> breakable = new List<(NetworkObject Owner, JointHandle Handle, Component Joint)>();
         private readonly List<(Effector2D Effector, List<int> Colliders)> partEffectors = new List<(Effector2D Effector, List<int> Colliders)>();
         private NetworkManager manager;
         private RapierScenes scenes;
@@ -62,6 +63,7 @@ namespace Fomoxa.Unity.Rapier
             }
 
             scenes = new RapierScenes(gravity.ToNumerics());
+            scenes.JointBrokenIn += BreakComponent;
             contacts = new RapierContacts(scenes);
             ClientScenes clientScenes = manager.ClientManager.Scenes;
             clientScenes.OnLoadStarted += RememberClientLoad;
@@ -92,6 +94,8 @@ namespace Fomoxa.Unity.Rapier
             contacts.Clear();
             contacts = null;
             bound.Clear();
+            breakable.Clear();
+            scenes.JointBrokenIn -= BreakComponent;
             stepped.Clear();
             placed.Clear();
             refusedScenes.Clear();
@@ -1055,8 +1059,8 @@ namespace Fomoxa.Unity.Rapier
                 return;
             }
 
-            Report(joint, RapierJoints.Breaks(joint));
-            Create(joint, () => scenes.CreateJoint(networkObject, part.Body, connected?.Body ?? default, desc));
+            Report(joint);
+            Create(networkObject, joint, RapierJoints.Breaks(joint), () => scenes.CreateJoint(networkObject, part.Body, connected?.Body ?? default, desc));
         }
 
         private void AddJoint2D(NetworkObject networkObject, Bound found, BoundPart part, Joint2D joint)
@@ -1079,15 +1083,19 @@ namespace Fomoxa.Unity.Rapier
                 return;
             }
 
-            Report(joint, RapierJoints.Breaks(joint));
-            Create(joint, () => scenes.CreateJoint(networkObject, part.Body2D, connected?.Body2D ?? default, desc));
+            Report(joint);
+            Create(networkObject, joint, RapierJoints.Breaks(joint), () => scenes.CreateJoint(networkObject, part.Body2D, connected?.Body2D ?? default, desc));
         }
 
-        private static void Create(Component joint, Func<JointHandle> create)
+        private void Create(NetworkObject networkObject, Component joint, bool breaks, Func<JointHandle> create)
         {
             try
             {
-                create();
+                JointHandle handle = create();
+                if (breaks)
+                {
+                    breakable.Add((networkObject, handle, joint));
+                }
             }
             catch (ArgumentException exception)
             {
@@ -1095,13 +1103,59 @@ namespace Fomoxa.Unity.Rapier
             }
         }
 
-        private void Report(Component joint, bool breaks)
+        private void BreakComponent(IPhysicsSimulation world, INetworkEntity owner, JointHandle handle)
         {
-            if (breaks)
+            for (int index = breakable.Count - 1; index >= 0; index--)
             {
-                Debug.LogError($"{joint.GetType().Name} on {joint.name}: Rapier joints do not break, so breakForce and breakTorque are ignored", joint);
+                (NetworkObject entryOwner, JointHandle entryHandle, Component component) = breakable[index];
+                if (!ReferenceEquals(entryOwner, owner) || !entryHandle.Equals(handle) || component == null || !ReferenceEquals(WorldOfJoint(component), world))
+                {
+                    continue;
+                }
+
+                if (component is Joint2D reporting && reporting.breakAction == JointBreakAction2D.CallbackOnly)
+                {
+                    reporting.gameObject.SendMessage("OnJointBreak2D", reporting, SendMessageOptions.DontRequireReceiver);
+                    continue;
+                }
+
+                breakable.RemoveAt(index);
+                if (component is Joint joint)
+                {
+                    joint.gameObject.SendMessage("OnJointBreak", joint.breakForce, SendMessageOptions.DontRequireReceiver);
+                    Remove(joint);
+                }
+                else if (component is Joint2D joint2D)
+                {
+                    joint2D.gameObject.SendMessage("OnJointBreak2D", joint2D, SendMessageOptions.DontRequireReceiver);
+                    if (joint2D.breakAction == JointBreakAction2D.Destroy)
+                    {
+                        Remove(joint2D);
+                    }
+                    else
+                    {
+                        joint2D.enabled = false;
+                    }
+                }
+            }
+        }
+
+        private static void Remove(Component joint)
+        {
+            if (Application.isPlaying)
+            {
+                Destroy(joint);
+                return;
             }
 
+            DestroyImmediate(joint);
+        }
+
+        private object WorldOfJoint(Component joint) =>
+            joint is Joint2D ? (object)WorldOf2D(joint.gameObject.scene) : WorldOf(joint.gameObject.scene);
+
+        private void Report(Component joint)
+        {
             if (ignored.Count > 0)
             {
                 Debug.LogWarning($"{joint.GetType().Name} on {joint.name}: Rapier ignores {string.Join(", ", ignored)}", joint);
@@ -1130,6 +1184,7 @@ namespace Fomoxa.Unity.Rapier
 
             contacts.RemoveBody(networkObject);
             scenes.RemoveBodies(networkObject);
+            breakable.RemoveAll(entry => entry.Owner == networkObject);
             found.Restore(networkObject);
         }
 

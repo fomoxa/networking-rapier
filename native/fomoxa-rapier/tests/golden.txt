@@ -18,6 +18,9 @@
 3d joints f8b6d8726d6ad7d6 ea9c0d9122acc420
 3d joints replay true
 3d joints load true false
+3d joint break 0 61 36c2aee6e4dd2413
+3d joint break replay true true
+3d joint break load false true true
 3d character 941124f6b05cc50e d5f30a7a62a5bd1a 4129d3c3 120
 3d character replay true
 2d 150 c97da396a3cb0eea
@@ -40,6 +43,9 @@
 2d joints 96cb69c62ca44a5a a4c9214f84c6d4d5
 2d joints replay true
 2d joints load true false
+2d joint break 0 61 754311c580e97576
+2d joint break replay true true
+2d joint break load false true true
 2d character ff8efed6b304c5ee e2102337f2f33c13 41253723 120
 2d character replay true
 2d effectors 4f4b2b449e644320 d352f19f802db796 40b3b1b8 40199833

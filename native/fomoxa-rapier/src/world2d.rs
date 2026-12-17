@@ -13,7 +13,7 @@ use crate::hash::StableHasher;
 use crate::joint::*;
 use crate::query::FrQueryFilter;
 
-const SNAPSHOT_FORMAT: u32 = 5;
+const SNAPSHOT_FORMAT: u32 = 6;
 const ALL_LAYERS: u32 = u32::MAX;
 
 const LOCK_POSITION_X: u32 = 1;
@@ -92,18 +92,20 @@ pub struct FrRayHit2D {
 #[repr(C)]
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct FrJoint2D {
-    pub kind: u32,
     pub position1: [f32; 2],
     pub rotation1: f32,
     pub position2: [f32; 2],
     pub rotation2: f32,
-    pub limit: FrJointLimit,
-    pub motor: FrJointMotor,
-    pub length: f32,
-    pub stiffness: f32,
-    pub damping: f32,
+    pub locked: u32,
+    pub limited: u32,
+    pub coupled: u32,
+    pub limits: [FrJointLimit; 3],
+    pub motors: [FrJointMotor; 3],
     pub softness: FrJointSoftness,
     pub contacts_enabled: u32,
+    pub break_force: f32,
+    pub break_torque: f32,
+    pub break_reports_only: u32,
 }
 
 #[repr(C)]
@@ -180,6 +182,7 @@ struct JointEntry {
     body1: u32,
     body2: u32,
     recipe: FrJoint2D,
+    broken: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -326,7 +329,7 @@ struct SnapshotRef<'a> {
     handles: Vec<(u32, u32, u32)>,
     statics: Vec<(u32, u32, u32)>,
     dirty: Vec<(u32, u32)>,
-    joints: Vec<(u32, u32, u32, FrJoint2D)>,
+    joints: Vec<(u32, u32, u32, FrJoint2D, bool)>,
     anchor: Option<(u32, u32)>,
     effectors: Vec<(u32, &'a EffectorEntry)>,
 }
@@ -338,7 +341,7 @@ struct Snapshot {
     handles: Vec<(u32, u32, u32)>,
     statics: Vec<(u32, u32, u32)>,
     dirty: Vec<(u32, u32)>,
-    joints: Vec<(u32, u32, u32, FrJoint2D)>,
+    joints: Vec<(u32, u32, u32, FrJoint2D, bool)>,
     anchor: Option<(u32, u32)>,
     effectors: Vec<(u32, EffectorEntry)>,
 }
@@ -358,6 +361,7 @@ pub struct World2D {
     query_colliders: BTreeSet<(u32, u32)>,
     joints: BTreeMap<u32, JointEntry>,
     next_joint: u32,
+    broken: Vec<u32>,
     anchor: Option<RigidBodyHandle>,
     effectors: BTreeMap<u32, EffectorEntry>,
     next_effector: u32,
@@ -383,6 +387,7 @@ impl World2D {
             query_colliders: BTreeSet::new(),
             joints: BTreeMap::new(),
             next_joint: 1,
+            broken: Vec::new(),
             anchor: None,
             effectors: BTreeMap::new(),
             next_effector: 1,
@@ -396,6 +401,7 @@ impl World2D {
         let grouped = self.grouped_platforms(&index);
         let hooks = StepHooks { index: &index, effectors: &self.effectors, grouped: &grouped, ignored: &self.ignored };
         self.physics.step_with_events(&hooks, &());
+        self.break_joints(seconds);
         self.dirty.clear();
         self.query_poses.clear();
         self.query_colliders.clear();
@@ -972,7 +978,7 @@ impl World2D {
         let handle = self.physics.insert_impulse_joint(handle1, handle2, joint);
         let id = self.next_joint;
         self.next_joint += 1;
-        self.joints.insert(id, JointEntry { handle, body1, body2, recipe });
+        self.joints.insert(id, JointEntry { handle, body1, body2, recipe, broken: false });
         id
     }
 
@@ -998,6 +1004,10 @@ impl World2D {
         match self.physics.impulse_joints.get_mut(entry.handle, true) {
             Some(found) => {
                 found.data = joint;
+                if entry.broken {
+                    found.data.set_enabled(false);
+                }
+
                 entry.recipe = recipe;
                 true
             }
@@ -1005,30 +1015,59 @@ impl World2D {
         }
     }
 
-    fn restore_joints(&mut self, saved: Vec<(u32, u32, u32, FrJoint2D)>) {
-        let saved: BTreeMap<u32, (ImpulseJointHandle, FrJoint2D)> = saved
+    fn restore_joints(&mut self, saved: Vec<(u32, u32, u32, FrJoint2D, bool)>) {
+        let saved: BTreeMap<u32, (ImpulseJointHandle, FrJoint2D, bool)> = saved
             .into_iter()
-            .map(|(id, index, generation, recipe)| (id, (ImpulseJointHandle::from_raw_parts(index, generation), recipe)))
+            .map(|(id, index, generation, recipe, broken)| (id, (ImpulseJointHandle::from_raw_parts(index, generation), recipe, broken)))
             .collect();
         let current = std::mem::take(&mut self.joints);
-        for (id, (handle, _)) in &saved {
+        self.broken.clear();
+        for (id, (handle, _, _)) in &saved {
             if !current.contains_key(id) {
                 self.physics.remove_impulse_joint(*handle);
             }
         }
 
         for (id, entry) in current {
-            if let Some((handle, recipe)) = saved.get(&id) {
+            if let Some((handle, recipe, broken)) = saved.get(&id) {
                 if self.physics.impulse_joints.get(*handle).is_some() {
-                    self.joints.insert(id, JointEntry { handle: *handle, body1: entry.body1, body2: entry.body2, recipe: *recipe });
+                    self.joints.insert(id, JointEntry { handle: *handle, body1: entry.body1, body2: entry.body2, recipe: *recipe, broken: *broken });
                     continue;
                 }
             }
 
             if let (Some(joint), Some(handle1), Some(handle2)) = (build_joint(&entry.recipe), self.joint_body(entry.body1), self.joint_body(entry.body2)) {
                 let handle = self.physics.insert_impulse_joint(handle1, handle2, joint);
-                self.joints.insert(id, JointEntry { handle, ..entry });
+                self.joints.insert(id, JointEntry { handle, broken: false, ..entry });
             }
+        }
+    }
+
+    fn break_joints(&mut self, seconds: f32) {
+        self.broken.clear();
+        let substep = substep(seconds, self.physics.integration_parameters.num_solver_iterations);
+        for (id, entry) in self.joints.iter_mut() {
+            if entry.broken || !breakable(entry.recipe.break_force, entry.recipe.break_torque) {
+                continue;
+            }
+
+            let exceeded = self.physics.impulse_joints.get(entry.handle).is_some_and(|joint| {
+                let (linear, angular) = joint_load(joint, &self.physics.bodies);
+                exceeds(linear, angular, substep, entry.recipe.break_force, entry.recipe.break_torque)
+            });
+            if !exceeded {
+                continue;
+            }
+
+            if entry.recipe.break_reports_only == 0 {
+                if let Some(joint) = self.physics.impulse_joints.get_mut(entry.handle, true) {
+                    joint.data.set_enabled(false);
+                }
+
+                entry.broken = true;
+            }
+
+            self.broken.push(*id);
         }
     }
 
@@ -1349,7 +1388,7 @@ impl World2D {
             .iter()
             .map(|(id, entry)| {
                 let (index, generation) = entry.handle.into_raw_parts();
-                (*id, index, generation, entry.recipe)
+                (*id, index, generation, entry.recipe, entry.broken)
             })
             .collect();
         let anchor = self.anchor.map(|handle| handle.into_raw_parts());
@@ -1730,15 +1769,50 @@ fn pose(position: [f32; 2], rotation: f32) -> Pose {
     Pose::from_parts(Vector::new(position[0], position[1]), Rotation::new(rotation))
 }
 
-fn build_joint(recipe: &FrJoint2D) -> Option<GenericJoint> {
-    let (mut joint, axis): (GenericJoint, Option<JointAxis>) = match recipe.kind {
-        JOINT_FIXED => (GenericJoint::new(JointAxesMask::LOCKED_FIXED_AXES), None),
-        JOINT_REVOLUTE => (GenericJoint::new(JointAxesMask::LOCKED_REVOLUTE_AXES), Some(JointAxis::AngX)),
-        JOINT_PRISMATIC => (GenericJoint::new(JointAxesMask::LOCKED_PRISMATIC_AXES), Some(JointAxis::LinX)),
-        JOINT_ROPE if recipe.length > 0.0 => (RopeJoint::new(recipe.length).data, Some(JointAxis::LinX)),
-        JOINT_SPRING if recipe.length >= 0.0 => (SpringJoint::new(recipe.length, recipe.stiffness, recipe.damping).data, None),
-        _ => return None,
+const JOINT_AXES: [JointAxis; 3] = [JointAxis::LinX, JointAxis::LinY, JointAxis::AngX];
+
+fn joint_load(joint: &ImpulseJoint, bodies: &RigidBodySet) -> (f32, f32) {
+    let (body1, body2) = match (bodies.get(joint.body1()), bodies.get(joint.body2())) {
+        (Some(body1), Some(body2)) => (body1, body2),
+        _ => return (0.0, 0.0),
     };
+    let data = &joint.data;
+    let frame1 = *body1.position() * data.local_frame1;
+    let frame2 = *body2.position() * data.local_frame2;
+    let basis = [frame1.rotation * Vector::X, frame1.rotation * Vector::Y];
+    let impulses = [joint.impulses.x, joint.impulses.y, joint.impulses.z];
+    let coupled = data.coupled_axes.bits() as usize & JointAxesMask::LIN_AXES.bits() as usize;
+    let offset = frame2.translation - frame1.translation;
+    let mut coupled_direction = Vector::ZERO;
+    let mut coupled_impulse = 0.0;
+    let mut linear = Vector::ZERO;
+    for (index, axis) in basis.iter().enumerate() {
+        let solved = data.limits[index].impulse + data.motors[index].impulse;
+        linear += *axis * impulses[index];
+        if coupled & (1 << index) != 0 {
+            coupled_direction += *axis * axis.dot(offset);
+            coupled_impulse += solved;
+        } else {
+            linear += *axis * solved;
+        }
+    }
+
+    linear += coupled_direction.normalize_or_zero() * coupled_impulse;
+    let angular = impulses[2] + data.limits[2].impulse + data.motors[2].impulse;
+    let (body, anchor) = if body1.is_dynamic() { (body1, frame1.translation) } else { (body2, frame2.translation) };
+    let about_anchor = angular + (body.center_of_mass() - anchor).perp_dot(linear);
+    (linear.length(), about_anchor.abs())
+}
+
+fn build_joint(recipe: &FrJoint2D) -> Option<GenericJoint> {
+    let all = JointAxesMask::all().bits() as u32;
+    let linear = JointAxesMask::LIN_AXES.bits() as u32;
+    if !valid_masks(recipe.locked, recipe.limited, recipe.coupled, all, linear) || !valid_threshold(recipe.break_force, recipe.break_torque) {
+        return None;
+    }
+
+    let mut joint = GenericJoint::new(JointAxesMask::from_bits_truncate(recipe.locked as u8));
+    joint.coupled_axes = JointAxesMask::from_bits_truncate(recipe.coupled as u8);
     joint.set_local_frame1(pose(recipe.position1, recipe.rotation1));
     joint.set_local_frame2(pose(recipe.position2, recipe.rotation2));
     joint.set_contacts_enabled(recipe.contacts_enabled != 0);
@@ -1746,17 +1820,22 @@ fn build_joint(recipe: &FrJoint2D) -> Option<GenericJoint> {
         joint.softness = SpringCoefficients::new(recipe.softness.frequency, recipe.softness.damping_ratio);
     }
 
-    if let Some(axis) = axis {
-        let limit = &recipe.limit;
-        if limit.enabled != 0 && limit.min <= limit.max {
-            joint.set_limits(axis, [limit.min, limit.max]);
+    for (index, axis) in JOINT_AXES.iter().enumerate() {
+        let bit = 1u32 << index;
+        if recipe.limited & bit != 0 {
+            let limit = recipe.limits[index];
+            if !(limit.min <= limit.max) {
+                return None;
+            }
+
+            joint.set_limits(*axis, [limit.min, limit.max]);
         }
 
-        let motor = &recipe.motor;
-        if motor.enabled != 0 && recipe.kind != JOINT_ROPE {
-            joint.set_motor_model(axis, MotorModel::ForceBased);
-            joint.set_motor(axis, motor.target_position, motor.target_velocity, motor.stiffness, motor.damping);
-            joint.set_motor_max_force(axis, motor.max_force);
+        let motor = &recipe.motors[index];
+        if motor.enabled != 0 && recipe.locked & bit == 0 {
+            joint.set_motor_model(*axis, MotorModel::ForceBased);
+            joint.set_motor(*axis, motor.target_position, motor.target_velocity, motor.stiffness, motor.damping);
+            joint.set_motor_max_force(*axis, motor.max_force);
         }
     }
 
@@ -2054,6 +2133,25 @@ pub unsafe extern "C" fn fr2_joint_remove(world_ptr: *mut World2D, joint: u32) -
 #[no_mangle]
 pub unsafe extern "C" fn fr2_joint_contains(world_ptr: *mut World2D, joint: u32) -> bool {
     world(world_ptr).map_or(false, |world| world.joints.contains_key(&joint))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fr2_joint_is_broken(world_ptr: *mut World2D, joint: u32) -> bool {
+    world(world_ptr).is_some_and(|world| world.joints.get(&joint).is_some_and(|entry| entry.broken))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fr2_joint_broken(world_ptr: *mut World2D, out: *mut u32, capacity: u32) -> u32 {
+    let world = match world(world_ptr) {
+        Some(world) => world,
+        None => return 0,
+    };
+    let count = world.broken.len().min(capacity as usize);
+    if count > 0 && !out.is_null() {
+        slice::from_raw_parts_mut(out, count).copy_from_slice(&world.broken[..count]);
+    }
+
+    world.broken.len() as u32
 }
 
 #[no_mangle]
