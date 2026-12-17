@@ -157,7 +157,7 @@ namespace Fomoxa.Rapier.PlayerCheck
             Ray3D(world, "ray-layer", origin, direction, new QueryFilter(1 << 1, default, true), lines);
 
             bool found = world.ShapeCast(BodyShape.Box(new Vector3(0.25f, 0.125f, 0.375f)), origin, Turned, direction, 100f, QueryFilter.All, out RayHit cast);
-            lines.Add($"3d cast {Flag(found)} {cast.Body.Value} {Bits(cast.Distance)}");
+            lines.Add($"3d cast {Flag(found)} {cast.Body.Value} {cast.ColliderIndex} {Bits(cast.Distance)}");
 
             var overlapped = new BodyHandle[64];
             int count = world.Overlap(BodyShape.Capsule(1.5f, 1f), new Vector3(0f, 2f, 0f), Turned, QueryFilter.All, overlapped);
@@ -177,7 +177,7 @@ namespace Fomoxa.Rapier.PlayerCheck
             Ray2D(world, "ray-layer", origin, direction, new QueryFilter(1 << 1, default, true), lines);
 
             bool found = world.ShapeCast(BodyShape2D.Circle(0.375f), origin, 0f, direction, 100f, QueryFilter.All, out RayHit2D cast);
-            lines.Add($"2d cast {Flag(found)} {cast.Body.Value} {Bits(cast.Distance)}");
+            lines.Add($"2d cast {Flag(found)} {cast.Body.Value} {cast.ColliderIndex} {Bits(cast.Distance)}");
 
             var overlapped = new BodyHandle[64];
             int count = world.Overlap(BodyShape2D.Box(new Vector2(2f, 1f)), new Vector2(0f, 2f), 0.5f, QueryFilter.All, overlapped);
@@ -647,14 +647,14 @@ namespace Fomoxa.Rapier.PlayerCheck
         private static RayHit Ray3D(RapierWorld world, string label, Vector3 origin, Vector3 direction, in QueryFilter filter, List<string> lines)
         {
             bool found = world.Raycast(origin, direction, 100f, filter, out RayHit hit);
-            lines.Add($"3d {label} {Flag(found)} {hit.Body.Value} {Bits(hit.Distance)}");
+            lines.Add($"3d {label} {Flag(found)} {hit.Body.Value} {hit.ColliderIndex} {Bits(hit.Distance)}");
             return hit;
         }
 
         private static RayHit2D Ray2D(RapierWorld2D world, string label, Vector2 origin, Vector2 direction, in QueryFilter filter, List<string> lines)
         {
             bool found = world.Raycast(origin, direction, 100f, filter, out RayHit2D hit);
-            lines.Add($"2d {label} {Flag(found)} {hit.Body.Value} {Bits(hit.Distance)}");
+            lines.Add($"2d {label} {Flag(found)} {hit.Body.Value} {hit.ColliderIndex} {Bits(hit.Distance)}");
             return hit;
         }
 

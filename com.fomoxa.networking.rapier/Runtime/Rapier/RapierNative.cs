@@ -163,6 +163,7 @@ namespace Fomoxa.Networking.Rapier
         internal struct RayHit
         {
             public uint Body;
+            public uint Collider;
             public float PointX;
             public float PointY;
             public float PointZ;
@@ -668,6 +669,7 @@ namespace Fomoxa.Networking.Rapier
         internal struct RayHit2D
         {
             public uint Body;
+            public uint Collider;
             public float PointX;
             public float PointY;
             public float NormalX;

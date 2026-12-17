@@ -155,6 +155,32 @@ namespace Fomoxa.Networking.Rapier.Tests
         }
 
         [Test]
+        public void ARayAndAShapeCastGiveTheIndexOfTheColliderTheyHitAndAStaticColliderGivesMinusOne()
+        {
+            using (var world = new RapierWorld2D(Vector2.Zero))
+            {
+                world.AddStatic(new[] { Ground() });
+                var parts = new[]
+                {
+                    new ColliderDesc2D(BodyShape2D.Box(new Vector2(0.5f, 0.75f)), new Vector2(0f, 0.75f), 0f, ColliderMaterial.Default, 0, false),
+                    new ColliderDesc2D(BodyShape2D.Circle(0.25f), new Vector2(0f, 1.75f), 0f, ColliderMaterial.Default, 0, false),
+                };
+                BodyHandle character = world.CreateBody(new BodyDesc2D(BodyKind.Kinematic, parts, new Vector2(5f, 0f), 0f, 1f));
+
+                Assert.IsTrue(world.Raycast(new Vector2(0f, 1.75f), Vector2.UnitX, 100f, out RayHit2D head));
+                Assert.IsTrue(world.Raycast(new Vector2(0f, 0.5f), Vector2.UnitX, 100f, out RayHit2D torso));
+                Assert.IsTrue(world.ShapeCast(BodyShape2D.Circle(0.1f), new Vector2(0f, 1.75f), 0f, Vector2.UnitX, 100f, QueryFilter.All, out RayHit2D cast));
+                Assert.IsTrue(world.Raycast(new Vector2(-3f, 5f), -Vector2.UnitY, 100f, out RayHit2D ground));
+
+                Assert.AreEqual((character.Value, 1), (head.Body.Value, head.ColliderIndex));
+                Assert.AreEqual((character.Value, 0), (torso.Body.Value, torso.ColliderIndex));
+                Assert.AreEqual((character.Value, 1), (cast.Body.Value, cast.ColliderIndex));
+                Assert.IsFalse(ground.Body.IsValid);
+                Assert.AreEqual(-1, ground.ColliderIndex);
+            }
+        }
+
+        [Test]
         public void FiltersChooseLayersAndTriggersAndSkipABody()
         {
             using (var world = new RapierWorld2D(Vector2.Zero))

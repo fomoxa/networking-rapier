@@ -78,6 +78,7 @@ pub struct FrContactPoint {
 #[derive(Clone, Copy, Default)]
 pub struct FrRayHit {
     pub body: u32,
+    pub collider: u32,
     pub point: [f32; 3],
     pub normal: [f32; 3],
     pub distance: f32,
@@ -944,6 +945,7 @@ impl World {
         let point = ray.point_at(hit.time_of_impact);
         Some(FrRayHit {
             body: self.owner_of(collider),
+            collider: self.index_of(collider),
             point: [point.x, point.y, point.z],
             normal: [hit.normal.x, hit.normal.y, hit.normal.z],
             distance: hit.time_of_impact,
@@ -979,6 +981,7 @@ impl World {
         let (collider, distance, point, normal) = best?;
         Some(FrRayHit {
             body: self.owner_of(collider),
+            collider: self.index_of(collider),
             point: [point.x, point.y, point.z],
             normal: [normal.x, normal.y, normal.z],
             distance,
@@ -1141,6 +1144,14 @@ impl World {
             (Some(body), Some(local)) => *body.position() * *local,
             _ => *collider.position(),
         }
+    }
+
+    fn index_of(&self, collider: ColliderHandle) -> u32 {
+        self.physics
+            .colliders
+            .get(collider)
+            .filter(|collider| self.owner_of_collider(collider) != 0)
+            .map_or(u32::MAX, |collider| collider_ref(collider.user_data).index)
     }
 
     fn owner_of(&self, collider: ColliderHandle) -> u32 {

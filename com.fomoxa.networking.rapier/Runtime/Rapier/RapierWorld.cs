@@ -483,7 +483,7 @@ namespace Fomoxa.Networking.Rapier
             snapshot as RapierSnapshot ?? throw new ArgumentException("the snapshot was not created by a Rapier world", nameof(snapshot));
 
         private static RayHit HitOf(in RapierNative.RayHit hit) =>
-            new RayHit(new BodyHandle((int)hit.Body), new Vector3(hit.PointX, hit.PointY, hit.PointZ), new Vector3(hit.NormalX, hit.NormalY, hit.NormalZ), hit.Distance);
+            new RayHit(new BodyHandle((int)hit.Body), unchecked((int)hit.Collider), new Vector3(hit.PointX, hit.PointY, hit.PointZ), new Vector3(hit.NormalX, hit.NormalY, hit.NormalZ), hit.Distance);
 
         private static ArgumentException Missing(BodyHandle body) => new ArgumentException($"body {body.Value} is not in this world", nameof(body));
 

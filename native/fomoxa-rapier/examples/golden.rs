@@ -147,7 +147,7 @@ fn ids(found: &[u32]) -> String {
 unsafe fn ray_3d(world: *mut World, label: &str, origin: [f32; 3], direction: [f32; 3], filter: &FrQueryFilter) -> FrRayHit {
     let mut hit = FrRayHit::default();
     let found = fr_world_raycast(world, origin.as_ptr(), direction.as_ptr(), 100.0, filter, &mut hit);
-    println!("3d {} {} {} {:08x}", label, found, hit.body, hit.distance.to_bits());
+    println!("3d {} {} {} {} {:08x}", label, found, hit.body, hit.collider as i32, hit.distance.to_bits());
     hit
 }
 
@@ -161,7 +161,7 @@ unsafe fn queries_3d(world: *mut World, moved: u32) {
     let box_shape = FrQueryShape { shape: 0, half_extents: [0.25, 0.125, 0.375], radius: 0.0, half_height: 0.0 };
     let mut cast = FrRayHit::default();
     let found = fr_world_shape_cast(world, &box_shape, origin.as_ptr(), TURNED.as_ptr(), direction.as_ptr(), 100.0, &ALL, &mut cast);
-    println!("3d cast {} {} {:08x}", found, cast.body, cast.distance.to_bits());
+    println!("3d cast {} {} {} {:08x}", found, cast.body, cast.collider as i32, cast.distance.to_bits());
 
     let capsule = FrQueryShape { shape: 2, half_extents: [0.0; 3], radius: 1.5, half_height: 1.0 };
     let center = [0.0, 2.0, 0.0];
@@ -178,7 +178,7 @@ unsafe fn queries_3d(world: *mut World, moved: u32) {
 unsafe fn ray_2d(world: *mut World2D, label: &str, origin: [f32; 2], direction: [f32; 2], filter: &FrQueryFilter) -> FrRayHit2D {
     let mut hit = FrRayHit2D::default();
     let found = fr2_world_raycast(world, origin[0], origin[1], direction[0], direction[1], 100.0, filter, &mut hit);
-    println!("2d {} {} {} {:08x}", label, found, hit.body, hit.distance.to_bits());
+    println!("2d {} {} {} {} {:08x}", label, found, hit.body, hit.collider as i32, hit.distance.to_bits());
     hit
 }
 
@@ -192,7 +192,7 @@ unsafe fn queries_2d(world: *mut World2D, moved: u32) {
     let circle = FrQueryShape2D { shape: 1, half_extents: [0.0; 2], radius: 0.375, half_height: 0.0 };
     let mut cast = FrRayHit2D::default();
     let found = fr2_world_shape_cast(world, &circle, origin[0], origin[1], 0.0, direction[0], direction[1], 100.0, &ALL, &mut cast);
-    println!("2d cast {} {} {:08x}", found, cast.body, cast.distance.to_bits());
+    println!("2d cast {} {} {} {:08x}", found, cast.body, cast.collider as i32, cast.distance.to_bits());
 
     let box_shape = FrQueryShape2D { shape: 0, half_extents: [2.0, 1.0], radius: 0.0, half_height: 0.0 };
     let mut overlapped = [0u32; 64];

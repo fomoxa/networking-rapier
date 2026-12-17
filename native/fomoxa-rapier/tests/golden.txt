@@ -5,13 +5,13 @@
 3d 750 c9134e329ca9a14b
 3d 900 124e297025a83792
 3d replay true
-3d ray true 19 421e9fa5
-3d ray-skip true 0 421ffcec
-3d ray-layer false 0 00000000
-3d cast true 13 421bfc6a
+3d ray true 19 0 421e9fa5
+3d ray-skip true 0 -1 421ffcec
+3d ray-layer false 0 0 00000000
+3d cast true 13 0 421bfc6a
 3d overlap 7 12,17,18,38,53,58,59
-3d moved true 1 411b3333
-3d inside true 1 00000000
+3d moved true 1 0 411b3333
+3d inside true 1 0 00000000
 3d forces 9315263bb5c7e4dc
 3d ccd 434be948 43660000
 3d contacts 184 bdf7099a
@@ -27,13 +27,13 @@
 2d 750 d248bc9e698c741f
 2d 900 261b66209cb4eded
 2d replay true
-2d ray true 59 4219040a
-2d ray-skip true 14 421b98d7
-2d ray-layer false 0 00000000
-2d cast true 59 42177320
+2d ray true 59 0 4219040a
+2d ray-skip true 14 0 421b98d7
+2d ray-layer false 0 0 00000000
+2d cast true 59 0 42177320
 2d overlap 12 4,5,6,13,22,32,41,48,49,50,58,59
-2d moved true 1 411b3333
-2d inside true 1 00000000
+2d moved true 1 0 411b3333
+2d inside true 1 0 00000000
 2d forces 38996e21096ba246
 2d ccd 434be948 43660000
 2d contacts 45 bc9653f4

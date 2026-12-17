@@ -195,6 +195,32 @@ namespace Fomoxa.Networking.Rapier.Tests
         }
 
         [Test]
+        public void ARayAndAShapeCastGiveTheIndexOfTheColliderTheyHitAndAStaticColliderGivesMinusOne()
+        {
+            using (var world = new RapierWorld(Vector3.Zero))
+            {
+                world.AddStatic(new[] { Ground(0) });
+                var parts = new[]
+                {
+                    new ColliderDesc(BodyShape.Box(new Vector3(0.5f, 0.75f, 0.25f)), new Vector3(0f, 0.75f, 0f), Quaternion.Identity, ColliderMaterial.Default, 0, false),
+                    new ColliderDesc(BodyShape.Sphere(0.25f), new Vector3(0f, 1.75f, 0f), Quaternion.Identity, ColliderMaterial.Default, 0, false),
+                };
+                BodyHandle character = world.CreateBody(new BodyDesc(BodyKind.Kinematic, parts, new Vector3(0f, 0f, 5f), Quaternion.Identity, 1f));
+
+                Assert.IsTrue(world.Raycast(new Vector3(0f, 1.75f, 0f), Vector3.UnitZ, 100f, out RayHit head));
+                Assert.IsTrue(world.Raycast(new Vector3(0f, 0.5f, 0f), Vector3.UnitZ, 100f, out RayHit torso));
+                Assert.IsTrue(world.ShapeCast(BodyShape.Sphere(0.1f), new Vector3(0f, 1.75f, 0f), Quaternion.Identity, Vector3.UnitZ, 100f, QueryFilter.All, out RayHit cast));
+                Assert.IsTrue(world.Raycast(new Vector3(3f, 5f, 0f), -Vector3.UnitY, 100f, out RayHit ground));
+
+                Assert.AreEqual((character.Value, 1), (head.Body.Value, head.ColliderIndex));
+                Assert.AreEqual((character.Value, 0), (torso.Body.Value, torso.ColliderIndex));
+                Assert.AreEqual((character.Value, 1), (cast.Body.Value, cast.ColliderIndex));
+                Assert.IsFalse(ground.Body.IsValid);
+                Assert.AreEqual(-1, ground.ColliderIndex);
+            }
+        }
+
+        [Test]
         public void FiltersChooseLayersAndTriggersAndSkipABody()
         {
             using (var world = new RapierWorld(Vector3.Zero))

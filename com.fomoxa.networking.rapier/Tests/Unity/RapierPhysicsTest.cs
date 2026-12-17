@@ -29,6 +29,7 @@ namespace Fomoxa.Unity.Rapier.Tests
         private const uint RagdollPrefabId = 0xBA13;
         private const uint ChainPrefabId = 0xBA14;
         private const uint CratePrefabId = 0xBA15;
+        private const uint TargetPrefabId = 0xBA16;
         private const uint ArenaSceneId = 0x77;
         private const uint RoomSceneId = 0x78;
         private const uint SideSceneId = 0x79;
@@ -911,6 +912,36 @@ namespace Fomoxa.Unity.Rapier.Tests
             Assert.AreEqual(current, bodyDuringRewind);
             Assert.IsTrue(world.Raycast(new Vector3(drawn - 2f, 0f, 0f), Vector3.right, 100f, out NetworkRayHit after));
             Assert.AreEqual(current, after.Point.x + 0.5f, 0.01f);
+        }
+
+        [Test]
+        public void AHitOnARapierBodyGivesTheIndexOfTheColliderInTheDescriptionOfThePrefab()
+        {
+            NetworkObject targetPrefab = Prefab("Target", TargetPrefabId, target =>
+            {
+                target.AddComponent<SphereCollider>().radius = 0.5f;
+                target.AddComponent<Rigidbody>().isKinematic = true;
+                var head = new GameObject("Head");
+                head.transform.SetParent(target.transform, false);
+                head.transform.localPosition = new Vector3(0f, 1.5f, 0f);
+                head.AddComponent<SphereCollider>().radius = 0.25f;
+            });
+            NetworkManager server = Manager(targetPrefab);
+            server.ServerManager.StartConnection(1);
+            RunFrames(5);
+            NetworkObject target = Spawn(server, targetPrefab, new Vector3(0f, 0f, 5f));
+            RunFrames(2);
+            var sources = new List<Collider>();
+            Assert.IsTrue(BodyDescriptions.TryDescribe(targetPrefab.gameObject, out _, sources));
+            int headIndex = sources.IndexOf(targetPrefab.transform.Find("Head").GetComponent<Collider>());
+            IPhysicsWorld world = target.PhysicsWorld;
+
+            Assert.IsTrue(world.Raycast(new Vector3(0f, 1.5f, 0f), Vector3.forward, 100f, out NetworkRayHit head));
+            Assert.IsTrue(world.Raycast(Vector3.zero, Vector3.forward, 100f, out NetworkRayHit torso));
+
+            Assert.AreEqual(1, headIndex);
+            Assert.AreEqual((target.PhysicsBody.Handle, headIndex), (head.Body, head.ColliderIndex));
+            Assert.AreEqual((target.PhysicsBody.Handle, 0), (torso.Body, torso.ColliderIndex));
         }
 
         [Test]

@@ -520,7 +520,7 @@ namespace Fomoxa.Networking.Rapier
             snapshot as RapierSnapshot ?? throw new ArgumentException("the snapshot was not created by a 2D Rapier world", nameof(snapshot));
 
         private static RayHit2D HitOf(in RapierNative.RayHit2D hit) =>
-            new RayHit2D(new BodyHandle((int)hit.Body), new Vector2(hit.PointX, hit.PointY), new Vector2(hit.NormalX, hit.NormalY), hit.Distance);
+            new RayHit2D(new BodyHandle((int)hit.Body), unchecked((int)hit.Collider), new Vector2(hit.PointX, hit.PointY), new Vector2(hit.NormalX, hit.NormalY), hit.Distance);
 
         private static ArgumentException Missing(BodyHandle body) => new ArgumentException($"body {body.Value} is not in this world", nameof(body));
 
