@@ -41,6 +41,7 @@ The order of authority is the same as in the `unity` repository: `design/` of th
 | 22.10d | Release 0.6.0 with `com.fomoxa.networking` 0.9.0 | [`22-10d-release.md`](22-10d-release.md) | ✅ |
 | 23.5b | Release 0.7.0 with `com.fomoxa.networking` 0.10.0 | [`23-5b-release.md`](23-5b-release.md) | ✅ |
 | 23.7a | Release 0.7.1 with `com.fomoxa.networking` 0.11.0 | [`23-7a-release.md`](23-7a-release.md) | ✅ |
+| 24.4 | Release 0.7.2 with `com.fomoxa.networking` 0.11.1 | [`24-4-release.md`](24-4-release.md) | ✅ |
 
 The part shared by every backend (the public physics interface, `NetworkPhysics`, body colliders, the collider converter, scene files, console backend physics, the contact source plug-in point) is done in the `unity` repository, in steps 08.8 to 08.12, the `Fomoxa.Unity` part of 08.15 and the Core parts of steps 11.10, 12.3 to 12.6, 12.9 and 12.10.
 
