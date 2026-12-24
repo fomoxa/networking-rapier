@@ -7,11 +7,11 @@
 | 1 | `package.json` 0.7.5, `RapierPackage.CoreVersion` "0.12.1", README | ✅ |
 | 2 | CI pinned to the 0.12.1 Core | ✅ |
 | 3 | dotnet tests and bench build with the 0.12.1 Core | ✅ |
-| 4 | Tag `0.7.5` on `main` | ⬜ |
+| 4 | Tag `0.7.5` on `main` | ✅ |
 
 ## CI
 
-`CORE_COMMIT` is `3f0e3397d5ee657bce92cf9f89f114785d11917a`, the commit to be tagged `0.12.1` in `fomoxa/com.fomoxa.networking`. Push the Core before this repository, or CI cannot fetch the commit.
+`CORE_COMMIT` is `3f0e3397d5ee657bce92cf9f89f114785d11917a`, the commit tagged `0.12.1` in `fomoxa/com.fomoxa.networking`. Push the Core before this repository, or CI cannot fetch the commit.
 
 ## Checks
 
