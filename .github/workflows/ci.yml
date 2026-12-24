@@ -6,7 +6,7 @@ on:
 
 env:
   CORE_REPOSITORY: fomoxa/com.fomoxa.networking
-  CORE_COMMIT: f899a206bd1eebae492a80927ffd0fb1392495a9
+  CORE_COMMIT: 3f0e3397d5ee657bce92cf9f89f114785d11917a
 
 jobs:
   test:
