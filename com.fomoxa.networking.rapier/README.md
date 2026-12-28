@@ -4,9 +4,9 @@
 
 | | |
 |---|---|
-| Version | 0.7.6 |
-| Requires | `com.fomoxa.networking` 0.12.2 |
-| Unity | 6000.5 or later |
+| Version | 0.7.7 |
+| Requires | `com.fomoxa.networking` 0.12.3 |
+| Unity | 6000.3 or later |
 | Platforms | Windows x64 and arm64, Linux x64 and arm64 with glibc 2.34 or newer, macOS, Android `arm64-v8a` and `armeabi-v7a`, iOS, Web |
 | Rapier | `rapier3d` and `rapier2d` 0.36.0 with `enhanced-determinism` |
 | License | Apache-2.0 (Rapier and the other linked crates: see `Third Party Notices.md`) |
@@ -24,8 +24,8 @@ This package keeps one Rapier world per network scene and per dimension. A snaps
 Add both packages from git in Window > Package Manager > + > Install package from git URL:
 
 ```
-https://github.com/fomoxa/com.fomoxa.networking.git#0.12.2
-https://github.com/fomoxa/networking-rapier.git?path=com.fomoxa.networking.rapier#0.7.6
+https://github.com/fomoxa/com.fomoxa.networking.git#0.12.3
+https://github.com/fomoxa/networking-rapier.git?path=com.fomoxa.networking.rapier#0.7.7
 ```
 
 A Unity package cannot declare a dependency on a git package, so `com.fomoxa.networking` is not listed in this package's dependencies. The package checks the Core version when it creates its worlds and throws if the project has a different one.

@@ -4,7 +4,7 @@ namespace Fomoxa.Networking.Rapier
 {
     public static class RapierPackage
     {
-        public const string CoreVersion = "0.12.2";
+        public const string CoreVersion = "0.12.3";
 
         public static void CheckCore()
         {

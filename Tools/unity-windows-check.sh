@@ -1,14 +1,19 @@
 #!/bin/bash
 set -e
 
-UNITY_VERSION="6000.5.7f1"
+PROJECT_VERSION="6000.5.7f1"
+UNITY_VERSION="${UNITY_VERSION:-$PROJECT_VERSION}"
+CHECK_DIR="unity-check-rapier"
+if [ "$UNITY_VERSION" != "$PROJECT_VERSION" ]; then
+  CHECK_DIR="unity-check-rapier-$UNITY_VERSION"
+fi
 WIN_USER="admin"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$SCRIPT_DIR/.."
 CORE="${FOMOXA_CORE:-$REPO/../unity/com.fomoxa.networking}"
-WIN_ROOT="C:\\Users\\$WIN_USER\\unity-check-rapier"
-DST="/mnt/c/Users/$WIN_USER/unity-check-rapier"
+WIN_ROOT="C:\\Users\\$WIN_USER\\$CHECK_DIR"
+DST="/mnt/c/Users/$WIN_USER/$CHECK_DIR"
 UNITY="/mnt/c/Program Files/Unity/Hub/Editor/$UNITY_VERSION/Editor/Unity.exe"
 LOG_DIR="$REPO/test-project/Logs"
 LOG="$LOG_DIR/unity-windows-check.log"
@@ -27,6 +32,7 @@ rsync -a --delete \
   --exclude='native/fomoxa-rapier/target' \
   "$REPO/" "$DST/networking-rapier/"
 rsync -a --delete "$CORE/" "$DST/unity/com.fomoxa.networking/"
+mkdir -p "$DST/networking-rapier/test-project/Assets"
 
 rm -f "$DST/unity.log" "$DST/editmode-results.xml"
 
@@ -45,9 +51,11 @@ set -e
 cp "$DST/unity.log" "$LOG" 2>/dev/null || true
 cp "$DST/editmode-results.xml" "$RESULTS" 2>/dev/null || true
 
-rsync -a --include='*/' --include='*.meta' --exclude='*' "$DST/networking-rapier/com.fomoxa.networking.rapier/" "$REPO/com.fomoxa.networking.rapier/"
-rsync -a "$DST/networking-rapier/test-project/ProjectSettings/" "$REPO/test-project/ProjectSettings/"
-cp "$DST/networking-rapier/test-project/Packages/packages-lock.json" "$REPO/test-project/Packages/" 2>/dev/null || true
+if [ "$UNITY_VERSION" = "$PROJECT_VERSION" ]; then
+  rsync -a --include='*/' --include='*.meta' --exclude='*' "$DST/networking-rapier/com.fomoxa.networking.rapier/" "$REPO/com.fomoxa.networking.rapier/"
+  rsync -a "$DST/networking-rapier/test-project/ProjectSettings/" "$REPO/test-project/ProjectSettings/"
+  cp "$DST/networking-rapier/test-project/Packages/packages-lock.json" "$REPO/test-project/Packages/" 2>/dev/null || true
+fi
 
 echo "=== exit code: $EXIT_CODE ==="
 echo "=== compile errors ==="

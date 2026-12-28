@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-UNITY_VERSION="6000.5.7f1"
+PROJECT_VERSION="6000.5.7f1"
+UNITY_VERSION="${UNITY_VERSION:-$PROJECT_VERSION}"
+CHECK_DIR="unity-check-rapier-player"
+if [ "$UNITY_VERSION" != "$PROJECT_VERSION" ]; then
+  CHECK_DIR="unity-check-rapier-player-$UNITY_VERSION"
+fi
 WIN_USER="admin"
 PRODUCT="RapierPlayerCheck"
 ANDROID_IDENTIFIER="com.fomoxa.rapier.playercheck"
@@ -9,8 +14,8 @@ ANDROID_IDENTIFIER="com.fomoxa.rapier.playercheck"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$SCRIPT_DIR/.."
 CORE="${FOMOXA_CORE:-$REPO/../unity/com.fomoxa.networking}"
-DST="/mnt/c/Users/$WIN_USER/unity-check-rapier-player"
-WIN_ROOT="C:\\Users\\$WIN_USER\\unity-check-rapier-player"
+DST="/mnt/c/Users/$WIN_USER/$CHECK_DIR"
+WIN_ROOT="C:\\Users\\$WIN_USER\\$CHECK_DIR"
 EDITOR="/mnt/c/Program Files/Unity/Hub/Editor/$UNITY_VERSION/Editor"
 UNITY="$EDITOR/Unity.exe"
 ADB="$EDITOR/Data/PlaybackEngines/AndroidPlayer/SDK/platform-tools/adb.exe"
