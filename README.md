@@ -31,7 +31,7 @@ implementation/                  implementation notes of the steps done in this 
 
 - The `unity` repository cloned next to this one (`../unity`). The dotnet tests, the Unity project and the two-sided server take the Core from `../unity/com.fomoxa.networking`. The dotnet tests take another Core with `-p:Unity=<path to com.fomoxa.networking>`.
 - `rustup` for the Linux build, and the Windows `cargo.exe` for the Windows build from WSL. `native/fomoxa-rapier/rust-toolchain.toml` pins Rust 1.98.0, and `rustup` installs it on the first build.
-- .NET SDK 8 on Linux, and .NET SDK 9 on Windows for the two-sided server.
+- .NET SDK 10 on Linux, and .NET SDK 9 on Windows for the two-sided server.
 - Unity 6000.5.7f1 on Windows for the Unity tests and the two-sided check. `UNITY_VERSION=6000.3.31f1 Tools/unity-windows-check.sh` runs the EditMode tests in another Editor, and `Tools/player-check.sh` takes the same variable.
 
 ## Commands

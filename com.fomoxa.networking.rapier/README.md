@@ -28,7 +28,7 @@ https://github.com/fomoxa/com.fomoxa.networking.git#0.15.0
 https://github.com/fomoxa/networking-rapier.git?path=com.fomoxa.networking.rapier#0.7.11
 ```
 
-A Unity package cannot declare a dependency on a git package, so `com.fomoxa.networking` is not listed in this package's dependencies. The package checks the Core version when it creates its worlds and throws if the project has a different one.
+A Unity package cannot declare a dependency on a git package, so `com.fomoxa.networking` is not listed in this package's dependencies. The package checks the Core version when it creates its worlds and throws if the project has neither the required version nor a later patch of it.
 
 ## Using it in Unity
 
@@ -100,3 +100,7 @@ Rapier gives the same result for the same world and the same operations. Game co
 - Android x86-64 has no library.
 - The Web library does not work with Enable C/C++ Native Multithreading.
 - Players on Linux, macOS and iOS have not been run with the hash check that the Windows, Web and Android players pass.
+
+## Getting help
+
+Ask questions and suggest features in the Fomoxa [Discussions](https://github.com/fomoxa/community/discussions). Report bugs in [the issues of this repository](https://github.com/fomoxa/networking-rapier/issues).
