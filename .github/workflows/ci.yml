@@ -6,7 +6,7 @@ on:
 
 env:
   CORE_REPOSITORY: fomoxa/com.fomoxa.networking
-  CORE_COMMIT: 0b92098ab10370f35b32dadc059a6be1e6a7f078
+  CORE_COMMIT: 5a669328157b3e04488dfe2963ebff643d4bbbdc
 
 jobs:
   test:
@@ -33,7 +33,7 @@ jobs:
 
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: 10.0.x
 
       - name: dotnet tests
         run: dotnet test tests/Fomoxa.Networking.Rapier.Tests.csproj -c Release -p:Unity=${{ github.workspace }}/core

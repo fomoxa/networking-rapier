@@ -23,7 +23,7 @@ case "$MODE" in
     dotnet build -c Release "$REPO/checks/two-sided/Fomoxa.Rapier.TwoSided.csproj" > "$DIR/server-build.txt" 2>&1 || { grep -E " error " "$DIR/server-build.txt" | sort -u; exit 1; }
     SERVER_OUT="$REPO/checks/two-sided/out"
     rm -rf "$SERVER_OUT"
-    dotnet "$REPO/checks/two-sided/bin/Release/net8.0/Fomoxa.Rapier.TwoSided.dll" --port "$PORT" --out "$SERVER_OUT" > "$DIR/server-console.txt" 2>&1 &
+    dotnet "$REPO/checks/two-sided/bin/Release/net10.0/Fomoxa.Rapier.TwoSided.dll" --port "$PORT" --out "$SERVER_OUT" > "$DIR/server-console.txt" 2>&1 &
     SERVER_PID=$!
     ;;
   windows)
@@ -32,7 +32,7 @@ case "$MODE" in
     rsync -a --delete --exclude='test-project' --exclude='.git' "$REPO/../unity/com.fomoxa.networking/" "$SERVER_DST/unity/com.fomoxa.networking/"
     rsync -a --delete --exclude='.git' --exclude='test-project' --exclude='native/fomoxa-rapier/target' --exclude='tests' \
       --exclude='checks/two-sided/bin' --exclude='checks/two-sided/obj' --exclude='checks/two-sided/out' "$REPO/" "$SERVER_DST/networking-rapier/"
-    sed -i 's|<TargetFramework>net8.0</TargetFramework>|<TargetFramework>net9.0</TargetFramework>|' "$SERVER_DST/networking-rapier/checks/two-sided/Fomoxa.Rapier.TwoSided.csproj"
+    sed -i 's|<TargetFramework>net10.0</TargetFramework>|<TargetFramework>net9.0</TargetFramework>|' "$SERVER_DST/networking-rapier/checks/two-sided/Fomoxa.Rapier.TwoSided.csproj"
     "$DOTNET_WIN" build -c Release "$SERVER_WIN_ROOT\\networking-rapier\\checks\\two-sided\\Fomoxa.Rapier.TwoSided.csproj" > "$DIR/server-build.txt" 2>&1 || { grep -E " error " "$DIR/server-build.txt" | sort -u; exit 1; }
     SERVER_OUT="$SERVER_DST/networking-rapier/checks/two-sided/out"
     rm -rf "$SERVER_OUT"

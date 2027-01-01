@@ -4,13 +4,13 @@ namespace Fomoxa.Networking.Rapier
 {
     public static class RapierPackage
     {
-        public const string CoreVersion = "0.14.0";
+        public const string CoreVersion = "0.15.0";
 
         public static void CheckCore()
         {
-            if (NetworkRuntime.Version != CoreVersion)
+            if (!NetworkRuntime.IsCompatible(NetworkRuntime.Version, CoreVersion))
             {
-                throw new InvalidOperationException($"com.fomoxa.networking.rapier needs com.fomoxa.networking {CoreVersion}; the project has {NetworkRuntime.Version}");
+                throw new InvalidOperationException($"com.fomoxa.networking.rapier needs com.fomoxa.networking {CoreVersion} or a later patch of the same minor version; the project has {NetworkRuntime.Version}");
             }
         }
     }
